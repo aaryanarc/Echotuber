@@ -5,20 +5,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -101,6 +92,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +122,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.FullscreenListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.DownloadRecord
@@ -747,37 +745,11 @@ fun VideoPlayerScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Minimize", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (isYouTubeEmbed && video.youtubeVideoId != null) {
-                                LiquidGlassButton(
-                                    onClick = {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://www.youtube.com/watch?v=${video.youtubeVideoId}")
-                                        )
-                                        try {
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {
-                                            // No browser/YouTube app available
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    testTag = "player_bar_open_youtube"
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OpenInNew,
-                                        contentDescription = "Watch in YouTube",
-                                        tint = glass.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("YouTube", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
-                                }
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             LiquidGlassButton(
                                 onClick = { isLooping = !isLooping },
                                 accentTint = if (isLooping) glass.accentSecondary else null,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 testTag = "player_bar_loop"
                             ) {
                                 Icon(
@@ -830,8 +802,17 @@ fun VideoPlayerScreen(
                                 color = glass.textPrimary
                             )
                         )
+                        val metaLine = buildString {
+                            append(video.viewsLabel)
+                            append(" • ")
+                            append(video.uploadedAgo)
+                            if (video.category.isNotBlank() && !video.category.equals("YouTube", ignoreCase = true)) {
+                                append(" • ")
+                                append(video.category)
+                            }
+                        }
                         Text(
-                            text = "${video.viewsLabel} • ${video.uploadedAgo} • ${video.category}",
+                            text = metaLine,
                             style = MaterialTheme.typography.bodySmall,
                             color = glass.textMuted
                         )
@@ -1344,13 +1325,16 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private class WebViewHolder(var view: WebView? = null)
+private class YouTubePlayerHolder(
+    var playerView: YouTubePlayerView? = null,
+    var player: YouTubePlayer? = null
+)
 
 /**
- * YouTube IFrame embed WebView configured with an HTTPS package-name
- * baseUrl/Referer (fixes YouTube Error 153 / "Watch on YouTube"),
- * WebChromeClient fullscreen video (onShowCustomView/onHideCustomView), loop
- * support, lifecycle-aware pause/resume, safe teardown, and renderer-crash recovery.
+ * Official IFrame Player API wrapper via android-youtube-player 13.1.0.
+ * Fixes YouTube Error 153 (package origin) and black-screen/audio-only rendering
+ * bugs seen with raw WebViews in Compose, while supporting instant looping,
+ * mute control for Shorts, fullscreen video, and clean lifecycle teardown.
  */
 @Composable
 internal fun YouTubeEmbedOrFallback(
@@ -1358,6 +1342,7 @@ internal fun YouTubeEmbedOrFallback(
     ytId: String,
     isLooping: Boolean = false,
     isShort: Boolean = false,
+    isMuted: Boolean = false,
     onMinimize: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1365,28 +1350,34 @@ internal fun YouTubeEmbedOrFallback(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = remember(context) { context.findActivity() }
-    var embedFailed by remember(ytId) { mutableStateOf(false) }
+    val latestIsLooping by rememberUpdatedState(isLooping)
+    val latestIsMuted by rememberUpdatedState(isMuted)
+
+    var embedError by remember(ytId) { mutableStateOf<String?>(null) }
     var retryKey by remember(ytId) { mutableStateOf(0) }
-    val webViewHolder = remember(ytId, isLooping, retryKey) { WebViewHolder() }
-    var customView by remember { mutableStateOf<View?>(null) }
-    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    val packageOrigin = remember(context) { "https://${context.packageName}" }
-    val embedUrl = remember(ytId, packageOrigin, isLooping) {
-        val safeId = ytId.replace(Regex("[^a-zA-Z0-9_\\-]"), "")
-        val loopParam = if (isLooping) "&loop=1&playlist=$safeId" else ""
-        "https://www.youtube.com/embed/$safeId?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=$packageOrigin$loopParam"
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val safeId = remember(ytId) { ytId.replace(Regex("[^a-zA-Z0-9_\\-]"), "") }
+    val holder = remember(safeId, retryKey) { YouTubePlayerHolder() }
+
+    LaunchedEffect(isMuted, holder.player) {
+        holder.player?.let { p ->
+            if (isMuted) p.mute() else p.unMute()
+        }
     }
 
-    fun exitCustomFullscreen() {
-        val view = customView ?: return
+    fun exitFullscreenView() {
+        val view = customFullscreenView ?: return
         val decor = activity?.window?.decorView as? FrameLayout
         decor?.removeView(view)
-        customView = null
+        customFullscreenView = null
+        val exitCb = customExitAction
+        customExitAction = null
         try {
-            customViewCallback?.onCustomViewHidden()
+            exitCb?.invoke()
         } catch (_: Exception) {
         }
-        customViewCallback = null
         activity?.let { act ->
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             WindowCompat.getInsetsController(act.window, act.window.decorView)
@@ -1394,79 +1385,46 @@ internal fun YouTubeEmbedOrFallback(
         }
     }
 
-    DisposableEffect(lifecycleOwner, webViewHolder) {
-        val observer = LifecycleEventObserver { _, event ->
-            val wv = webViewHolder.view ?: return@LifecycleEventObserver
-            try {
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> wv.onResume()
-                    Lifecycle.Event.ON_PAUSE -> wv.onPause()
-                    else -> Unit
-                }
-            } catch (_: Exception) {
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
+    DisposableEffect(safeId, retryKey, lifecycleOwner) {
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    DisposableEffect(ytId, isLooping, retryKey) {
-        onDispose {
-            exitCustomFullscreen()
-            webViewHolder.view?.let { wv ->
-                webViewHolder.view = null
+            exitFullscreenView()
+            holder.playerView?.let { pv ->
+                holder.playerView = null
+                holder.player = null
+                lifecycleOwner.lifecycle.removeObserver(pv)
                 try {
-                    wv.stopLoading()
-                    wv.onPause()
-                    wv.clearHistory()
-                    (wv.parent as? ViewGroup)?.removeView(wv)
-                    wv.destroy()
+                    pv.release()
                 } catch (_: Exception) {
-                    // Already torn down by renderer crash
                 }
             }
         }
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        if (!embedFailed) {
-            key(ytId, isLooping, retryKey) {
+        if (embedError == null) {
+            key(safeId, retryKey) {
                 AndroidView(
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        YouTubePlayerView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             setBackgroundColor(android.graphics.Color.BLACK)
-                            // Avoid forcing LAYER_TYPE_HARDWARE so emulators without /dev/dri/renderD128
-                            // do not crash the Chromium renderer while real GPUs stay accelerated via manifest.
-                            setLayerType(View.LAYER_TYPE_NONE, null)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
-                            }
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            this.settings.javaScriptEnabled = true
-                            this.settings.domStorageEnabled = true
-                            this.settings.allowFileAccess = false
-                            this.settings.allowContentAccess = false
-                            this.settings.mediaPlaybackRequiresUserGesture = false
-                            this.settings.useWideViewPort = true
-                            this.settings.loadWithOverviewMode = true
-                            webChromeClient = object : WebChromeClient() {
-                                override fun getDefaultVideoPoster(): Bitmap {
-                                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-                                }
+                            enableAutomaticInitialization = false
+                            lifecycleOwner.lifecycle.addObserver(this)
 
-                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                    if (view == null || customView != null) {
-                                        callback?.onCustomViewHidden()
+                            addFullscreenListener(object : FullscreenListener {
+                                override fun onEnterFullscreen(fullscreenView: View, exitFullscreen: () -> Unit) {
+                                    if (customFullscreenView != null) {
+                                        exitFullscreen()
                                         return
                                     }
-                                    customView = view
-                                    customViewCallback = callback
+                                    customFullscreenView = fullscreenView
+                                    customExitAction = exitFullscreen
                                     val decor = activity?.window?.decorView as? FrameLayout
                                     decor?.addView(
-                                        view,
+                                        fullscreenView,
                                         FrameLayout.LayoutParams(
                                             ViewGroup.LayoutParams.MATCH_PARENT,
                                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -1480,46 +1438,54 @@ internal fun YouTubeEmbedOrFallback(
                                     }
                                 }
 
-                                override fun onHideCustomView() {
-                                    exitCustomFullscreen()
+                                override fun onExitFullscreen() {
+                                    exitFullscreenView()
                                 }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?
+                            })
+
+                            val options = IFramePlayerOptions.Builder(ctx)
+                                .controls(1)
+                                .rel(0)
+                                .autoplay(1)
+                                .fullscreen(if (isShort) 0 else 1)
+                                .ivLoadPolicy(3)
+                                .origin("https://${ctx.packageName}")
+                                .build()
+
+                            val listener = object : AbstractYouTubePlayerListener() {
+                                override fun onReady(youTubePlayer: YouTubePlayer) {
+                                    holder.player = youTubePlayer
+                                    if (latestIsMuted) youTubePlayer.mute() else youTubePlayer.unMute()
+                                    youTubePlayer.loadVideo(safeId, 0f)
+                                }
+
+                                override fun onStateChange(
+                                    youTubePlayer: YouTubePlayer,
+                                    state: PlayerConstants.PlayerState
                                 ) {
-                                    val code = error?.errorCode ?: return
-                                    if (request?.isForMainFrame == true &&
-                                        (code == ERROR_HOST_LOOKUP || code == ERROR_CONNECT || code == ERROR_TIMEOUT)
-                                    ) {
-                                        Log.w("YouTubeEmbed", "Main frame network error ($code) for $ytId")
-                                        embedFailed = true
+                                    if (state == PlayerConstants.PlayerState.ENDED && latestIsLooping) {
+                                        youTubePlayer.seekTo(0f)
+                                        youTubePlayer.play()
                                     }
                                 }
 
-                                override fun onRenderProcessGone(
-                                    view: WebView?,
-                                    detail: RenderProcessGoneDetail?
-                                ): Boolean {
-                                    Log.w("YouTubeEmbed", "WebView renderer gone for $ytId; destroying and falling back cleanly")
-                                    if (view != null) {
-                                        try {
-                                            (view.parent as? ViewGroup)?.removeView(view)
-                                            view.destroy()
-                                        } catch (_: Exception) {
-                                        }
+                                override fun onError(
+                                    youTubePlayer: YouTubePlayer,
+                                    error: PlayerConstants.PlayerError
+                                ) {
+                                    Log.w("EchoVideoPlayer", "Player error for $safeId: $error")
+                                    embedError = when (error) {
+                                        PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
+                                            "Playback restricted by creator"
+                                        PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
+                                            "Video unavailable"
+                                        else -> "Couldn't load video player"
                                     }
-                                    if (webViewHolder.view === view) {
-                                        webViewHolder.view = null
-                                    }
-                                    embedFailed = true
-                                    return true
                                 }
                             }
-                            loadUrl(embedUrl, mapOf("Referer" to "$packageOrigin/"))
-                            webViewHolder.view = this
+
+                            initialize(listener, options)
+                            holder.playerView = this
                         }
                     },
                     update = { },
@@ -1558,7 +1524,7 @@ internal fun YouTubeEmbedOrFallback(
                     modifier = Modifier.padding(horizontal = 24.dp)
                 ) {
                     Text(
-                        text = "Couldn't load embedded player",
+                        text = embedError ?: "Couldn't load video player",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White,
                         textAlign = TextAlign.Center
@@ -1566,53 +1532,52 @@ internal fun YouTubeEmbedOrFallback(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         LiquidGlassButton(
                             onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://www.youtube.com/watch?v=$ytId")
-                                )
-                                try {
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    // No browser/YouTube app available
-                                }
+                                embedError = null
+                                retryKey += 1
                             },
                             accentTint = glass.accentPrimary,
                             strong = true,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            testTag = "youtube_open_external_button"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "Open in YouTube",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open in YouTube", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                        }
-                        LiquidGlassButton(
-                            onClick = {
-                                embedFailed = false
-                                retryKey += 1
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             testTag = "youtube_retry_embed_button"
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Retry embed",
+                                contentDescription = "Retry playback",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Retry", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        }
+                        LiquidGlassButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://www.youtube.com/watch?v=$safeId")
+                                )
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            testTag = "youtube_open_external_button"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = "Open externally",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open", style = MaterialTheme.typography.labelLarge, color = Color.White)
                         }
                     }
                 }
             }
         }
 
-        // Always keep a liquid glass minimize button accessible over the YouTube viewport
+        // Always keep a liquid glass minimize button accessible over the viewport
         if (onMinimize != null) {
             LiquidGlassIconButton(
                 onClick = onMinimize,

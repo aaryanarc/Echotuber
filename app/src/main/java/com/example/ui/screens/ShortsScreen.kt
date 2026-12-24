@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -312,6 +310,7 @@ fun ShortsScreen(
                     ytId = item.youtubeVideoId,
                     isLooping = true,
                     isShort = true,
+                    isMuted = muted,
                     onMinimize = null,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -387,39 +386,14 @@ fun ShortsScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (item.youtubeVideoId != null) {
-                        LiquidGlassIconButton(
-                            onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://www.youtube.com/shorts/${item.youtubeVideoId}")
-                                )
-                                try {
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    // No browser/YouTube app available
-                                }
-                            },
-                            icon = Icons.Rounded.OpenInNew,
-                            contentDescription = "Open Short in YouTube",
-                            visualSize = 40.dp,
-                            tint = Color.White,
-                            testTag = "shorts_open_youtube_button"
-                        )
-                    }
-                    LiquidGlassIconButton(
-                        onClick = { muted = !muted },
-                        icon = if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                        contentDescription = if (muted) "Unmute" else "Mute",
-                        visualSize = 40.dp,
-                        tint = Color.White,
-                        testTag = "shorts_sound_button"
-                    )
-                }
+                LiquidGlassIconButton(
+                    onClick = { muted = !muted },
+                    icon = if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                    contentDescription = if (muted) "Unmute" else "Mute",
+                    visualSize = 40.dp,
+                    tint = Color.White,
+                    testTag = "shorts_sound_button"
+                )
             }
 
             // Right-Side Vertical Stack of iOS 26 Liquid Glass Action Buttons

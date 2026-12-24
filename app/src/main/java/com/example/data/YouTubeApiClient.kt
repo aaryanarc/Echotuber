@@ -232,8 +232,9 @@ class YouTubeApiClient {
                     val title = snippet.optString("title", "Untitled video")
                     val description = snippet.optString("description", "")
                     val channelId = snippet.optString("channelId", "yt_channel")
-                    val channelTitle = snippet.optString("channelTitle", "YouTube Creator")
+                    val channelTitle = snippet.optString("channelTitle", "Creator")
                     val publishedAt = snippet.optString("publishedAt", "").take(10)
+                    val categoryLabel = if (isShort) "Shorts" else mapCategoryId(snippet.optString("categoryId"))
                     val thumbs = snippet.optJSONObject("thumbnails")
                     val thumbUrl = thumbs?.optJSONObject("maxres")?.optString("url")
                         ?: thumbs?.optJSONObject("high")?.optString("url")
@@ -258,7 +259,7 @@ class YouTubeApiClient {
                         channelId = channelId,
                         channelName = channelTitle,
                         channelHandle = "@${channelTitle.lowercase().replace(Regex("[^a-z0-9]"), "").take(20)}",
-                        category = if (isShort) "Shorts" else "YouTube",
+                        category = categoryLabel,
                         durationLabel = durationLabel,
                         viewsLabel = formatViews(viewCount),
                         likesCount = likeCount,
@@ -321,5 +322,23 @@ class YouTubeApiClient {
         } else {
             String.format("%02d:%02d", mins, secs)
         }
+    }
+
+    private fun mapCategoryId(categoryId: String): String = when (categoryId) {
+        "1" -> "Film"
+        "2" -> "Autos"
+        "10" -> "Music"
+        "15" -> "Pets"
+        "17" -> "Sports"
+        "19" -> "Travel"
+        "20" -> "Gaming"
+        "22" -> "Lifestyle"
+        "23" -> "Comedy"
+        "24" -> "Entertainment"
+        "25" -> "News"
+        "26" -> "How-to"
+        "27" -> "Education"
+        "28" -> "Tech"
+        else -> ""
     }
 }

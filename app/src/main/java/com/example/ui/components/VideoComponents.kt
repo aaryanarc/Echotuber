@@ -237,7 +237,7 @@ fun FloatingGlassTopBar(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search YouTube...",
+                                text = "Search videos...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textMuted,
                                 maxLines = 1,
