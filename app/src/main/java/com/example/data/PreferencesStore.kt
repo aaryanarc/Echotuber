@@ -7,8 +7,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.echotuberPrefs by preferencesDataStore(name = "echotuber_settings")
 
@@ -44,6 +47,7 @@ class PreferencesStore(private val context: Context) {
         val SEARCH_HISTORY = stringPreferencesKey("search_history_list")
         val WATCH_HISTORY_IDS = stringPreferencesKey("watch_history_ids_list")
         val WATCH_INTEREST_TOPICS = stringPreferencesKey("watch_interest_topics_list")
+        val SUBSCRIBED_CHANNELS = stringPreferencesKey("subscribed_channels_json")
     }
 
     private fun decodeList(raw: String?): List<String> =
@@ -79,6 +83,58 @@ class PreferencesStore(private val context: Context) {
     suspend fun saveWatchInterestTopics(items: List<String>) {
         context.echotuberPrefs.edit { p ->
             p[Keys.WATCH_INTEREST_TOPICS] = encodeList(items, max = 12)
+        }
+    }
+
+    val subscribedChannels: Flow<List<Channel>> = context.echotuberPrefs.data.map { p ->
+        val raw = p[Keys.SUBSCRIBED_CHANNELS].orEmpty()
+        if (raw.isBlank()) return@map emptyList()
+        try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        Channel(
+                            id = id,
+                            name = o.optString("name", "Creator"),
+                            handle = o.optString("handle", "@creator"),
+                            subscriberCountLabel = o.optString("subscriberCountLabel", "Creator"),
+                            accentHex = o.optLong("accentHex", 0xFF38BDF8),
+                            bannerRes = R.drawable.img_thumb_aurora_1798090877627,
+                            verified = o.optBoolean("verified", true),
+                            hasUnread = false,
+                            avatarUrl = o.optString("avatarUrl").takeIf { it.isNotBlank() },
+                            uploadsPlaylistId = o.optString("uploadsPlaylistId").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun saveSubscribedChannels(channels: List<Channel>) {
+        val arr = JSONArray()
+        channels.distinctBy { it.id }.forEach { ch ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", ch.id)
+                    put("name", ch.name)
+                    put("handle", ch.handle)
+                    put("subscriberCountLabel", ch.subscriberCountLabel)
+                    put("accentHex", ch.accentHex)
+                    put("verified", ch.verified)
+                    put("avatarUrl", ch.avatarUrl ?: "")
+                    put("uploadsPlaylistId", ch.uploadsPlaylistId ?: "")
+                }
+            )
+        }
+        context.echotuberPrefs.edit { p ->
+            p[Keys.SUBSCRIBED_CHANNELS] = arr.toString()
         }
     }
 

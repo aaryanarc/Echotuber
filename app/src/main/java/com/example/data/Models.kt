@@ -11,7 +11,8 @@ enum class AppTab(val label: String) {
     HOME("Home"),
     SHORTS("Shorts"),
     SUBSCRIPTIONS("Subscriptions"),
-    PROFILE("Profile")
+    PROFILE("Profile"),
+    AI_AGENT("AI")
 }
 
 enum class ThemeMode(val label: String) {
@@ -54,7 +55,21 @@ data class Channel(
     val accentHex: Long,
     @DrawableRes val bannerRes: Int,
     val verified: Boolean = true,
-    val hasUnread: Boolean = false
+    val hasUnread: Boolean = false,
+    val avatarUrl: String? = null,
+    val uploadsPlaylistId: String? = null
+)
+
+fun VideoItem.toChannel(): Channel = Channel(
+    id = channelId,
+    name = channelName,
+    handle = channelHandle,
+    subscriberCountLabel = "Creator",
+    accentHex = 0xFF38BDF8,
+    bannerRes = thumbnailRes,
+    verified = true,
+    hasUnread = false,
+    avatarUrl = channelAvatarUrl
 )
 
 data class VideoItem(

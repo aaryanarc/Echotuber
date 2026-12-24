@@ -608,7 +608,7 @@ fun ProfileScreen(
                     ProfileActionRow(
                         icon = Icons.Outlined.Settings,
                         title = "App Settings",
-                        subtitle = "All YouTube settings • Downloads • Privacy • Captions",
+                        subtitle = "Appearance • Downloads • Privacy • Captions",
                         onClick = onOpenSettings,
                         testTag = "profile_all_settings_row"
                     )
@@ -616,16 +616,16 @@ fun ProfileScreen(
             }
         }
 
-        // YouTube Data API v3 Live Status Pill (tap to refresh live feed)
+        // Live Feed Sync Status Pill (tap to refresh)
         item(key = "api_status_chip") {
             LiquidGlassSurface(
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.clickable {
                     if (uiState.youtubeApiConfigured) {
                         onRefreshApi()
-                        onStatus("Refreshing YouTube v3 feed...")
+                        onStatus("Refreshing live feed...")
                     } else {
-                        onStatus("Set YOUTUBE_API_KEY in Secrets for live YouTube search")
+                        onStatus("API key not configured")
                     }
                 }
             ) {
@@ -642,18 +642,18 @@ fun ProfileScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh YouTube API feed",
+                            contentDescription = "Refresh live feed",
                             tint = if (uiState.youtubeApiConfigured) EchoEmerald else glass.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "YouTube Data API v3",
+                            text = "Live Feed Sync",
                             style = MaterialTheme.typography.titleSmall,
                             color = glass.textPrimary
                         )
                     }
                     Text(
-                        text = if (uiState.youtubeApiConfigured) "Connected" else "Add Key in Secrets",
+                        text = if (uiState.youtubeApiConfigured) "Connected" else "Offline",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
                         color = if (uiState.youtubeApiConfigured) EchoEmerald else glass.textMuted

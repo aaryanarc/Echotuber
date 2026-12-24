@@ -116,11 +116,174 @@ class YouTubeApiClient {
             }
         }
 
+    private val mixedShortsTopics = listOf(
+        "trending india #shorts",
+        "comedy funny #shorts",
+        "tech gadgets #shorts",
+        "gaming moments #shorts",
+        "music viral #shorts",
+        "entertainment #shorts",
+        "sports cricket #shorts",
+        "amazing facts #shorts"
+    )
+
     suspend fun fetchShorts(maxResults: Int = 10): Result<List<VideoItem>> =
-        fetchShortsPage(pageToken = null, maxResults = maxResults).map { it.videos }
+        fetchMixedShortsPage(topicCursor = 0, pageToken = null, maxResults = maxResults).map { it.videos }
 
     suspend fun fetchShortsPage(pageToken: String? = null, maxResults: Int = 10): Result<YouTubeVideoPage> =
-        searchVideosPage(query = "#shorts", shortsOnly = true, pageToken = pageToken, maxResults = maxResults)
+        fetchMixedShortsPage(topicCursor = 0, pageToken = pageToken, maxResults = maxResults)
+
+    suspend fun fetchMixedShortsPage(
+        topicCursor: Int,
+        pageToken: String? = null,
+        maxResults: Int = 10
+    ): Result<YouTubeVideoPage> = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext Result.failure(IllegalStateException("API key not configured"))
+        }
+        val size = mixedShortsTopics.size
+        if (!pageToken.isNullOrBlank()) {
+            val query = mixedShortsTopics[((topicCursor % size) + size) % size]
+            return@withContext searchVideosPage(
+                query = query,
+                shortsOnly = true,
+                pageToken = pageToken,
+                maxResults = maxResults
+            ).map { page -> page.copy(videos = page.videos.shuffled()) }
+        }
+        val q1 = mixedShortsTopics[((topicCursor % size) + size) % size]
+        val q2 = mixedShortsTopics[(((topicCursor + 3) % size) + size) % size]
+        val perTopic = (maxResults / 2).coerceAtLeast(5)
+        val r1 = searchVideosPage(query = q1, shortsOnly = true, pageToken = null, maxResults = perTopic)
+        val r2 = searchVideosPage(query = q2, shortsOnly = true, pageToken = null, maxResults = perTopic)
+        val p1 = r1.getOrNull()
+        val p2 = r2.getOrNull()
+        if (p1 == null && p2 == null) {
+            return@withContext Result.failure(
+                r1.exceptionOrNull() ?: r2.exceptionOrNull() ?: IllegalStateException("Couldn't load Shorts")
+            )
+        }
+        val seen = HashSet<String>()
+        val combined = (p1?.videos.orEmpty() + p2?.videos.orEmpty())
+            .filter { seen.add(it.id) }
+            .shuffled()
+        Result.success(
+            YouTubeVideoPage(
+                videos = combined,
+                nextPageToken = p1?.nextPageToken ?: p2?.nextPageToken
+            )
+        )
+    }
+
+    suspend fun fetchLatestVideosForChannels(
+        channels: List<Channel>,
+        maxPerChannel: Int = 4
+    ): Result<List<VideoItem>> = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext Result.failure(IllegalStateException("API key not configured"))
+        }
+        val liveChannels = channels.filter { it.id.startsWith("UC") || it.id.length >= 16 }
+        if (liveChannels.isEmpty()) return@withContext Result.success(emptyList())
+
+        try {
+            val missingPlaylistIds = liveChannels.filter { it.uploadsPlaylistId.isNullOrBlank() }.map { it.id }.toSet()
+            val playlistMap = mutableMapOf<String, String>()
+            liveChannels.forEach { ch ->
+                ch.uploadsPlaylistId?.takeIf { it.isNotBlank() }?.let { playlistMap[ch.id] = it }
+            }
+            if (missingPlaylistIds.isNotEmpty()) {
+                missingPlaylistIds.chunked(50).forEach { chunk ->
+                    val url = "https://www.googleapis.com/youtube/v3/channels" +
+                        "?part=contentDetails&id=${encode(chunk.joinToString(","))}&key=${encode(apiKey)}"
+                    try {
+                        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val items = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: return@use
+                            for (i in 0 until items.length()) {
+                                val obj = items.optJSONObject(i) ?: continue
+                                val id = obj.optString("id")
+                                val uploads = obj.optJSONObject("contentDetails")
+                                    ?.optJSONObject("relatedPlaylists")
+                                    ?.optString("uploads")
+                                if (id.isNotBlank() && !uploads.isNullOrBlank()) {
+                                    playlistMap[id] = uploads
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("YouTubeApiClient", "Uploads playlist lookup failed: ${sanitize(e.message)}")
+                    }
+                }
+            }
+
+            val videoIds = mutableListOf<String>()
+            val seenIds = HashSet<String>()
+            for (ch in liveChannels.take(12)) {
+                val playlistId = playlistMap[ch.id]
+                var fetchedFromPlaylist = false
+                if (!playlistId.isNullOrBlank()) {
+                    val plUrl = "https://www.googleapis.com/youtube/v3/playlistItems" +
+                        "?part=contentDetails&playlistId=${encode(playlistId)}&maxResults=$maxPerChannel&key=${encode(apiKey)}"
+                    try {
+                        client.newCall(Request.Builder().url(plUrl).build()).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val items = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: return@use
+                            for (i in 0 until items.length()) {
+                                val vid = items.optJSONObject(i)
+                                    ?.optJSONObject("contentDetails")
+                                    ?.optString("videoId")
+                                    .orEmpty()
+                                if (vid.isNotBlank() && seenIds.add(vid)) {
+                                    videoIds += vid
+                                    fetchedFromPlaylist = true
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("YouTubeApiClient", "Playlist fetch failed for ${ch.id}: ${sanitize(e.message)}")
+                    }
+                }
+                if (!fetchedFromPlaylist) {
+                    val searchUrl = "https://www.googleapis.com/youtube/v3/search" +
+                        "?part=snippet&type=video&channelId=${encode(ch.id)}&order=date" +
+                        "&videoEmbeddable=true&maxResults=$maxPerChannel&key=${encode(apiKey)}"
+                    try {
+                        client.newCall(Request.Builder().url(searchUrl).build()).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val items = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: return@use
+                            for (i in 0 until items.length()) {
+                                val vid = items.optJSONObject(i)
+                                    ?.optJSONObject("id")
+                                    ?.optString("videoId")
+                                    .orEmpty()
+                                if (vid.isNotBlank() && seenIds.add(vid)) {
+                                    videoIds += vid
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("YouTubeApiClient", "Channel search fallback failed for ${ch.id}: ${sanitize(e.message)}")
+                    }
+                }
+            }
+
+            if (videoIds.isEmpty()) return@withContext Result.success(emptyList())
+
+            val allVideos = mutableListOf<VideoItem>()
+            videoIds.chunked(40).forEach { chunk ->
+                val detailsUrl = "https://www.googleapis.com/youtube/v3/videos" +
+                    "?part=snippet,contentDetails,statistics,status&id=${encode(chunk.joinToString(","))}" +
+                    "&key=${encode(apiKey)}"
+                executeVideosPageRequest(detailsUrl, isShort = false).getOrNull()?.videos?.let {
+                    allVideos += it
+                }
+            }
+            Result.success(allVideos.sortedByDescending { it.uploadedAgo })
+        } catch (e: Exception) {
+            Log.w("YouTubeApiClient", "Subscription feed failed: ${sanitize(e.message)}", e)
+            Result.failure(e)
+        }
+    }
 
     suspend fun fetchVideoComments(
         appVideoId: String,
@@ -151,7 +314,7 @@ class YouTubeApiClient {
                     val top = thread.optJSONObject("snippet")?.optJSONObject("topLevelComment") ?: continue
                     val snippet = top.optJSONObject("snippet") ?: continue
                     val commentId = top.optString("id", "yt_c_$i")
-                    val author = snippet.optString("authorDisplayName", "YouTube Viewer").trim()
+                    val author = snippet.optString("authorDisplayName", "Viewer").trim()
                     val text = snippet.optString("textDisplay", "").trim()
                     if (text.isBlank()) continue
                     val published = snippet.optString("publishedAt", "").take(10).ifBlank { "Recent" }
@@ -294,7 +457,7 @@ class YouTubeApiClient {
         return if (apiMsg.isNotBlank()) {
             "HTTP $httpCode: ${sanitize(apiMsg)}"
         } else {
-            "YouTube API HTTP $httpCode"
+            "API HTTP $httpCode"
         }
     }
 

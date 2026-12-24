@@ -20,11 +20,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Subscriptions
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,12 +40,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Channel
 import com.example.data.DownloadStatus
-import com.example.data.VideoCatalog
 import com.example.data.VideoItem
 import com.example.ui.EchotuberUiState
 import com.example.ui.components.ChannelAvatar
+import com.example.ui.components.GlassDivider
 import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.LiquidGlassChip
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.VideoFeedCard
 import com.example.ui.theme.LocalLiquidGlass
@@ -51,6 +58,7 @@ fun SubscriptionsScreen(
     onSelectChannelFilter: (String?) -> Unit,
     onSelectSubFilter: (String) -> Unit,
     onToggleSubscribe: (Channel) -> Unit,
+    onRefreshSubscriptions: () -> Unit = {},
     onVideoClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
     onRemoveDownload: (String) -> Unit,
@@ -59,16 +67,26 @@ fun SubscriptionsScreen(
 ) {
     val glass = LocalLiquidGlass.current
     val context = LocalContext.current
+    var showManageChannels by remember { mutableStateOf(false) }
 
-    val subChannels = remember(uiState.subscribedChannelIds) {
-        VideoCatalog.channels.filter { uiState.subscribedChannelIds.contains(it.id) }
-    }
-    val suggestedChannels = remember(uiState.subscribedChannelIds) {
-        VideoCatalog.channels.filterNot { uiState.subscribedChannelIds.contains(it.id) }
-    }
+    val subChannels = uiState.subscribedChannels
 
-    val videos = remember(uiState.feedVideos, uiState.subscribedChannelIds, uiState.selectedChannelFilter, uiState.subscriptionSubFilter, uiState.downloads) {
-        uiState.feedVideos.filter { v ->
+    val videos = remember(
+        uiState.subscriptionVideos,
+        uiState.feedVideos,
+        uiState.subscribedChannelIds,
+        uiState.selectedChannelFilter,
+        uiState.subscriptionSubFilter,
+        uiState.downloads
+    ) {
+        val combinedPool = if (uiState.subscriptionVideos.isNotEmpty()) {
+            val seen = HashSet<String>()
+            (uiState.subscriptionVideos + uiState.feedVideos.filter { uiState.subscribedChannelIds.contains(it.channelId) })
+                .filter { seen.add(it.id) }
+        } else {
+            uiState.feedVideos.filter { uiState.subscribedChannelIds.contains(it.channelId) }
+        }
+        combinedPool.filter { v ->
             val inSubs = uiState.subscribedChannelIds.contains(v.channelId)
             val matchesChannel = uiState.selectedChannelFilter == null || v.channelId == uiState.selectedChannelFilter
             val matchesFilter = when (uiState.subscriptionSubFilter) {
@@ -97,23 +115,42 @@ fun SubscriptionsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Subscriptions",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = glass.textPrimary
-                )
-                LiquidGlassSurface(shape = RoundedCornerShape(50)) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${subChannels.size} channels",
+                        text = "Subscriptions",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = glass.textPrimary
+                    )
+                    Text(
+                        text = "${subChannels.size} subscribed",
                         style = MaterialTheme.typography.labelMedium,
-                        color = glass.accentSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        color = glass.accentSecondary
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (subChannels.isNotEmpty()) {
+                        LiquidGlassIconButton(
+                            onClick = { showManageChannels = !showManageChannels },
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = "Manage subscriptions",
+                            visualSize = 40.dp,
+                            accentTint = if (showManageChannels) glass.accentSecondary else null,
+                            tint = if (showManageChannels) Color.White else glass.textPrimary,
+                            testTag = "subs_manage_button"
+                        )
+                    }
+                    LiquidGlassIconButton(
+                        onClick = onRefreshSubscriptions,
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh subscriptions feed",
+                        visualSize = 40.dp,
+                        testTag = "subs_refresh_button"
                     )
                 }
             }
         }
 
-        // Horizontal subscribed channels strip
+        // Horizontal subscribed channels strip (shows real saved channels & avatars immediately)
         if (subChannels.isNotEmpty()) {
             item(key = "channels_strip") {
                 LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
@@ -126,7 +163,7 @@ fun SubscriptionsScreen(
                             val selected = uiState.selectedChannelFilter == ch.id
                             Column(
                                 modifier = Modifier
-                                    .width(68.dp)
+                                    .width(72.dp)
                                     .clickable {
                                         onSelectChannelFilter(if (selected) null else ch.id)
                                     }
@@ -138,7 +175,8 @@ fun SubscriptionsScreen(
                                     channel = ch,
                                     fallbackName = ch.name,
                                     size = 52.dp,
-                                    showUnreadRing = ch.hasUnread || selected
+                                    showUnreadRing = selected,
+                                    avatarUrl = ch.avatarUrl
                                 )
                                 Text(
                                     text = ch.name.substringBefore(" "),
@@ -147,6 +185,70 @@ fun SubscriptionsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expandable Manage Subscriptions card with instant Unsubscribe toggles
+        if (showManageChannels && subChannels.isNotEmpty()) {
+            item(key = "manage_subscriptions_card") {
+                LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Manage Channels",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textPrimary
+                        )
+                        subChannels.forEachIndexed { idx, ch ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ChannelAvatar(
+                                    channel = ch,
+                                    fallbackName = ch.name,
+                                    size = 40.dp,
+                                    avatarUrl = ch.avatarUrl
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ch.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = glass.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = ch.handle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = glass.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                LiquidGlassButton(
+                                    onClick = { onToggleSubscribe(ch) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    testTag = "subs_unsubscribe_${ch.id}"
+                                ) {
+                                    Text(
+                                        text = "Unsubscribe",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textPrimary
+                                    )
+                                }
+                            }
+                            if (idx < subChannels.lastIndex) {
+                                GlassDivider(Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -167,47 +269,32 @@ fun SubscriptionsScreen(
             }
         }
 
-        if (suggestedChannels.isNotEmpty()) {
-            item(key = "suggested_channels") {
-                LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
-                    Column(
+        if (uiState.isLoadingSubscriptions) {
+            item(key = "subs_loading") {
+                LiquidGlassSurface(shape = RoundedCornerShape(20.dp)) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = glass.accentSecondary
+                        )
                         Text(
-                            text = "Discover Creators",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Fetching latest uploads from your subscriptions...",
+                            style = MaterialTheme.typography.bodySmall,
                             color = glass.textPrimary
                         )
-                        suggestedChannels.forEach { ch ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ChannelAvatar(channel = ch, fallbackName = ch.name, size = 40.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(ch.name, style = MaterialTheme.typography.titleSmall, color = glass.textPrimary)
-                                    Text(ch.subscriberCountLabel, style = MaterialTheme.typography.bodySmall, color = glass.textMuted)
-                                }
-                                LiquidGlassButton(
-                                    onClick = { onToggleSubscribe(ch) },
-                                    accentTint = glass.accentPrimary,
-                                    strong = true,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Subscribe", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
 
-        if (videos.isEmpty()) {
+        if (videos.isEmpty() && !uiState.isLoadingSubscriptions) {
             item(key = "subs_empty") {
                 LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
                     Column(
@@ -224,15 +311,31 @@ fun SubscriptionsScreen(
                             modifier = Modifier.size(40.dp)
                         )
                         Text(
-                            text = "No videos in this view",
+                            text = if (subChannels.isEmpty()) "No subscriptions yet" else "No uploads in this view",
                             style = MaterialTheme.typography.titleMedium,
                             color = glass.textPrimary
                         )
                         Text(
-                            text = "Subscribe to creators or clear your filter to see new uploads.",
+                            text = if (subChannels.isEmpty()) {
+                                "Tap Subscribe on any video or Short to follow creators and see their latest uploads here."
+                            } else {
+                                "Tap refresh or clear your filter to see new uploads from your channels."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = glass.textMuted
                         )
+                        if (subChannels.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            LiquidGlassButton(
+                                onClick = onRefreshSubscriptions,
+                                accentTint = glass.accentPrimary,
+                                strong = true,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                testTag = "subs_empty_refresh"
+                            ) {
+                                Text("Refresh feed", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            }
+                        }
                     }
                 }
             }

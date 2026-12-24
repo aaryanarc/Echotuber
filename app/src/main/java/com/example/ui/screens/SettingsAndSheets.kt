@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,11 +31,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,9 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,9 +102,11 @@ fun SettingsScreen(
     onDeleteAllDownloads: () -> Unit,
     onClearWatchHistory: () -> Unit,
     onClearSearchHistory: () -> Unit,
-    onOpenDownloads: () -> Unit
+    onOpenDownloads: () -> Unit,
+    onStatus: (String) -> Unit = {}
 ) {
     val glass = LocalLiquidGlass.current
+    val context = LocalContext.current
     val s = uiState.settings
     var showConfirmDeleteDownloads by remember { mutableStateOf(false) }
 
@@ -420,31 +437,255 @@ fun SettingsScreen(
                     }
                 }
 
-                // 8. YouTube Data API v3 & About
+                // 8. Developer Profile Card & About
                 item {
-                    SettingsSectionCard(title = "YouTube Data API v3 & About") {
+                    val devEmail = "aryanku88056@gmail.com"
+                    val devInstagramUrl = "https://www.instagram.com/aaryan.ashes/"
+
+                    SettingsSectionCard(title = "About & Developer") {
+                        // App Identity Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("API Status", style = MaterialTheme.typography.bodyLarge, color = glass.textPrimary)
-                            Text(
-                                text = if (uiState.youtubeApiConfigured) "Configured" else "Add YOUTUBE_API_KEY in AI Studio Secrets",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (uiState.youtubeApiConfigured) EchoEmerald else glass.textMuted
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Echotuber",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = "Developer: Aaryan",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.accentSecondary
+                                )
+                            }
+                            LiquidGlassSurface(shape = RoundedCornerShape(50)) {
+                                Text(
+                                    text = "v1.0.0",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Built independently with passion for a smoother, cleaner video streaming experience.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textMuted,
+                            lineHeight = 18.sp
+                        )
+
+                        GlassDivider(Modifier.fillMaxWidth())
+
+                        // Email Support / Feedback + Quick Copy Email
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val intent = Intent(
+                                            Intent.ACTION_SENDTO,
+                                            Uri.parse("mailto:$devEmail?subject=${Uri.encode("Echotuber Support / Feedback")}")
+                                        )
+                                        try {
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {
+                                            Toast.makeText(context, "No email app found", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                                    .testTag("dev_email_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Email,
+                                    contentDescription = "Email support",
+                                    tint = glass.accentSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Email Support / Feedback",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = glass.textPrimary
+                                    )
+                                    Text(
+                                        text = devEmail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = glass.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            LiquidGlassIconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Echotuber Email", devEmail))
+                                    Toast.makeText(context, "Email copied!", Toast.LENGTH_SHORT).show()
+                                    onStatus("Email copied: $devEmail")
+                                },
+                                icon = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy email address",
+                                visualSize = 38.dp,
+                                iconSize = 17.dp,
+                                testTag = "dev_copy_email_button"
                             )
                         }
+
                         GlassDivider(Modifier.fillMaxWidth())
+
+                        // Instagram @aaryan.ashes
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    val igIntent = Intent(Intent.ACTION_VIEW, Uri.parse(devInstagramUrl))
+                                    try {
+                                        context.startActivity(igIntent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Unable to open link", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .testTag("dev_instagram_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Instagram",
+                                tint = glass.accentPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Instagram",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = "@aaryan.ashes",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textMuted
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = "Open Instagram",
+                                tint = glass.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        GlassDivider(Modifier.fillMaxWidth())
+
+                        // Share Echotuber & Report a Bug / Request a Feature
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LiquidGlassButton(
+                                onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Check out Echotuber — a smooth, clean Liquid Glass video app built by Aaryan (@aaryan.ashes)!"
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share Echotuber"))
+                                },
+                                accentTint = glass.accentSecondary,
+                                strong = true,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                testTag = "dev_share_app_button"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = "Share Echotuber",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share App", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            }
+                            LiquidGlassButton(
+                                onClick = {
+                                    val bugIntent = Intent(
+                                        Intent.ACTION_SENDTO,
+                                        Uri.parse("mailto:$devEmail?subject=${Uri.encode("Echotuber Bug Report / Feature Request")}")
+                                    )
+                                    try {
+                                        context.startActivity(bugIntent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "No email app found", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                testTag = "dev_bug_report_button"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BugReport,
+                                    contentDescription = "Report a bug or request a feature",
+                                    tint = glass.textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Report / Idea", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                            }
+                        }
+
+                        // Support the Developer Card
+                        LiquidGlassSurface(
+                            shape = RoundedCornerShape(18.dp),
+                            accentTint = glass.accentPrimary
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = "Support developer",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = "Enjoying Echotuber? Follow on Instagram or share the app with your friends to support solo development!",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+
+                        // Subtle Credits Footer
                         Text(
-                            text = "Echotuber v1.0.0 — iOS 26 Liquid Glass Edition",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = glass.textPrimary
-                        )
-                        Text(
-                            text = "Developer: Aaryan Kumar\n© 2026 Aaryan Kumar. All rights reserved.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = glass.textMuted
+                            text = "Made with ❤️ by Aaryan",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = glass.textMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
                         )
                     }
                 }

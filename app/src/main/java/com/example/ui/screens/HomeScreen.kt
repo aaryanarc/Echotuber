@@ -244,7 +244,7 @@ fun HomeScreen(
                     LiquidGlassIconButton(
                         onClick = onRefreshFeed,
                         icon = Icons.Outlined.Refresh,
-                        contentDescription = "Refresh YouTube feed",
+                        contentDescription = "Refresh feed",
                         visualSize = 36.dp,
                         iconSize = 18.dp,
                         testTag = "refresh_youtube_feed"
@@ -270,7 +270,7 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Loading YouTube Data API v3...",
+                        text = "Loading live feed...",
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.textMuted
                     )
@@ -417,7 +417,7 @@ fun HomeScreen(
                                     color = glass.accentSecondary
                                 )
                                 Text(
-                                    text = "Fetching live YouTube videos...",
+                                    text = "Fetching live videos...",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = glass.textPrimary
                                 )
@@ -430,7 +430,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = "Couldn't load live YouTube feed",
+                                    text = "Couldn't load live feed",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = glass.textPrimary
                                 )
@@ -457,7 +457,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(42.dp)
                                 )
                                 Text(
-                                    text = if (uiState.searchQuery.isNotBlank()) "No videos match \"${uiState.searchQuery}\"" else "Pull down to refresh YouTube feed",
+                                    text = if (uiState.searchQuery.isNotBlank()) "No videos match \"${uiState.searchQuery}\"" else "Pull down to refresh feed",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = glass.textPrimary
                                 )
@@ -517,7 +517,7 @@ fun HomeScreen(
                                 color = glass.accentSecondary
                             )
                             Text(
-                                text = "Loading more YouTube videos...",
+                                text = "Loading more videos...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glass.textMuted
                             )

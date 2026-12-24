@@ -1083,7 +1083,7 @@ fun VideoPlayerScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Loading YouTube comments...",
+                                        text = "Loading comments...",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = glass.textMuted
                                     )

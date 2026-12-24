@@ -88,6 +88,7 @@ import com.example.data.Channel
 import com.example.data.DownloadStatus
 import com.example.data.VideoCatalog
 import com.example.data.VideoItem
+import com.example.data.toChannel
 import com.example.ui.EchotuberUiState
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.GlassDivider
@@ -136,7 +137,7 @@ fun ShortsScreen(
                         color = glass.accentSecondary
                     )
                     Text(
-                        text = "Loading live YouTube Shorts...",
+                        text = "Loading Shorts...",
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White
                     )
@@ -199,7 +200,7 @@ fun ShortsScreen(
                 mountYouTubeWebView = false
             }
         }
-        val channel = VideoCatalog.channelById(item.channelId)
+        val channel = VideoCatalog.channelById(item.channelId) ?: item.toChannel()
         val isLiked = uiState.likedVideoIds.contains(item.id)
         val isSaved = uiState.watchLaterVideoIds.contains(item.id)
         val isSubbed = uiState.subscribedChannelIds.contains(item.channelId)
@@ -518,20 +519,18 @@ fun ShortsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (channel != null) {
-                        LiquidGlassButton(
-                            onClick = { onToggleSubscribe(channel) },
-                            accentTint = if (isSubbed) null else glass.accentPrimary,
-                            strong = !isSubbed,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            testTag = "shorts_subscribe_${item.id}"
-                        ) {
-                            Text(
-                                text = if (isSubbed) "Subscribed" else "Subscribe",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
+                    LiquidGlassButton(
+                        onClick = { onToggleSubscribe(channel) },
+                        accentTint = if (isSubbed) null else glass.accentPrimary,
+                        strong = !isSubbed,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        testTag = "shorts_subscribe_${item.id}"
+                    ) {
+                        Text(
+                            text = if (isSubbed) "Subscribed" else "Subscribe",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
                     }
                 }
 
@@ -657,7 +656,7 @@ fun ShortsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Loading YouTube comments...",
+                            text = "Loading comments...",
                             style = MaterialTheme.typography.bodySmall,
                             color = glass.textMuted
                         )

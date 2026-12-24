@@ -56,6 +56,7 @@ import com.example.auth.findActivity
 import com.example.data.AppTab
 import com.example.data.ThemeMode
 import com.example.data.VideoCatalog
+import com.example.data.toChannel
 import com.example.ui.EchotuberViewModel
 import com.example.ui.components.EchotuberSplashOverlay
 import com.example.ui.components.FloatingGlassBottomNav
@@ -63,6 +64,7 @@ import com.example.ui.components.FloatingGlassSideRail
 import com.example.ui.components.FloatingGlassTopBar
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.screens.AiAgentScreen
 import com.example.ui.screens.DownloadsSheet
 import com.example.ui.screens.FloatingGlassMiniPlayer
 import com.example.ui.screens.HomeScreen
@@ -182,7 +184,7 @@ fun EchotuberApp(
                     AppTab.HOME -> homeListState
                     AppTab.SUBSCRIPTIONS -> subsListState
                     AppTab.PROFILE -> profileListState
-                    AppTab.SHORTS -> null
+                    AppTab.SHORTS, AppTab.AI_AGENT -> null
                 }
                 if (state == null) 0f
                 else (state.firstVisibleItemIndex * 240f + state.firstVisibleItemScrollOffset).coerceAtLeast(0f)
@@ -272,7 +274,7 @@ fun EchotuberApp(
                                         onAddComment = { videoId, text -> viewModel.addComment(videoId, text) },
                                         onLoadMoreShorts = { viewModel.loadMoreShorts() },
                                         onOpenComments = { viewModel.loadCommentsForVideo(it) },
-                                        onRefreshShorts = { viewModel.refreshFromYouTubeApi() },
+                                        onRefreshShorts = { viewModel.refreshMixedShorts() },
                                         localUriProvider = { viewModel.localVideoUriOrNull(it) }
                                     )
                                     AppTab.SUBSCRIPTIONS -> SubscriptionsScreen(
@@ -281,6 +283,7 @@ fun EchotuberApp(
                                         onSelectChannelFilter = { viewModel.selectChannelFilter(it) },
                                         onSelectSubFilter = { viewModel.selectSubscriptionSubFilter(it) },
                                         onToggleSubscribe = { viewModel.toggleSubscription(it) },
+                                        onRefreshSubscriptions = { viewModel.refreshSubscriptionVideos() },
                                         onVideoClick = { viewModel.openVideo(it) },
                                         onDownloadClick = { viewModel.downloadVideo(it) },
                                         onRemoveDownload = { viewModel.removeDownload(it) },
@@ -314,6 +317,7 @@ fun EchotuberApp(
                                         onAuthError = { viewModel.setAuthError(it) },
                                         onStatus = { viewModel.showStatus(it) }
                                     )
+                                    AppTab.AI_AGENT -> AiAgentScreen()
                                 }
                             }
 
@@ -376,7 +380,8 @@ fun EchotuberApp(
                     onDeleteAllDownloads = { viewModel.clearAllDownloads() },
                     onClearWatchHistory = { viewModel.clearWatchHistory() },
                     onClearSearchHistory = { viewModel.clearSearchHistory() },
-                    onOpenDownloads = { viewModel.showDownloads(true) }
+                    onOpenDownloads = { viewModel.showDownloads(true) },
+                    onStatus = { viewModel.showStatus(it) }
                 )
             }
 
@@ -415,8 +420,7 @@ fun EchotuberApp(
                         }
                     },
                     onToggleSubscribe = {
-                        if (channel != null) viewModel.toggleSubscription(channel)
-                        else viewModel.showStatus("Channel subscription updated")
+                        viewModel.toggleSubscription(channel ?: activeVideo.toChannel())
                     },
                     onToggleLike = { viewModel.toggleLike(activeVideo.id) },
                     onToggleDislike = { viewModel.toggleDislike(activeVideo.id) },

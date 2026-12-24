@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -843,7 +845,7 @@ fun FloatingGlassBottomNav(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
-    val tabs = remember { listOf(AppTab.HOME, AppTab.SHORTS, AppTab.SUBSCRIPTIONS, AppTab.PROFILE) }
+    val tabs = remember { listOf(AppTab.HOME, AppTab.SHORTS, AppTab.SUBSCRIPTIONS, AppTab.PROFILE, AppTab.AI_AGENT) }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
     Box(
@@ -917,6 +919,7 @@ fun FloatingGlassBottomNav(
                             AppTab.SHORTS -> if (active) Icons.Rounded.Bolt else Icons.Outlined.VideoLibrary
                             AppTab.SUBSCRIPTIONS -> if (active) Icons.Rounded.Subscriptions else Icons.Outlined.Subscriptions
                             AppTab.PROFILE -> if (active) Icons.Rounded.AccountCircle else Icons.Outlined.AccountCircle
+                            AppTab.AI_AGENT -> if (active) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
                         }
                         val tint = if (active) {
                             if (glass.isDark) Color.White else glass.textPrimary
@@ -974,7 +977,7 @@ fun FloatingGlassSideRail(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
-    val tabs = remember { listOf(AppTab.HOME, AppTab.SHORTS, AppTab.SUBSCRIPTIONS, AppTab.PROFILE) }
+    val tabs = remember { listOf(AppTab.HOME, AppTab.SHORTS, AppTab.SUBSCRIPTIONS, AppTab.PROFILE, AppTab.AI_AGENT) }
 
     LiquidGlassSurface(
         modifier = modifier
@@ -998,6 +1001,7 @@ fun FloatingGlassSideRail(
                     AppTab.SHORTS -> if (active) Icons.Rounded.Bolt else Icons.Outlined.VideoLibrary
                     AppTab.SUBSCRIPTIONS -> if (active) Icons.Rounded.Subscriptions else Icons.Outlined.Subscriptions
                     AppTab.PROFILE -> if (active) Icons.Rounded.AccountCircle else Icons.Outlined.AccountCircle
+                    AppTab.AI_AGENT -> if (active) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
                 }
                 Column(
                     modifier = Modifier
