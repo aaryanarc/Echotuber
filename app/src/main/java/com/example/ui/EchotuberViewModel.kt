@@ -11,6 +11,7 @@ import com.example.data.Channel
 import com.example.data.DownloadQuality
 import com.example.data.DownloadRecord
 import com.example.data.EchotuberCloudRepository
+import com.example.data.FirebaseGuard
 import com.example.data.OfflineDownloadManager
 import com.example.data.PreferencesStore
 import com.example.data.VideoCatalog
@@ -82,15 +83,15 @@ class EchotuberViewModel @JvmOverloads constructor(
     private val prefsStore = PreferencesStore(application)
     val downloadManager = OfflineDownloadManager(application)
     private val youTubeApi = YouTubeApiClient()
-    private val auth: FirebaseAuth = Firebase.auth
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
-        application.getString(R.string.firestore_database_id)
-    )
-    private val cloudRepo = EchotuberCloudRepository(firestore, auth)
+    private val auth: FirebaseAuth? = FirebaseGuard.authOrNull(application)
+    private val firestore: FirebaseFirestore? = FirebaseGuard.firestoreOrNull(application)
+    private val cloudRepo: EchotuberCloudRepository? = if (firestore != null && auth != null) {
+        EchotuberCloudRepository(firestore, auth)
+    } else null
 
     private val _uiState = MutableStateFlow(
         EchotuberUiState(
-            currentUser = auth.currentUser,
+            currentUser = auth?.currentUser,
             storageUsedBytes = downloadManager.totalUsedBytes(),
             storageAvailableBytes = downloadManager.availableStorageBytes(),
             youtubeApiConfigured = youTubeApi.isConfigured
@@ -112,7 +113,7 @@ class EchotuberViewModel @JvmOverloads constructor(
     }
 
     init {
-        auth.addAuthStateListener(authListener)
+        auth?.addAuthStateListener(authListener)
 
         viewModelScope.launch {
             prefsStore.settings.collect { saved ->
@@ -132,7 +133,7 @@ class EchotuberViewModel @JvmOverloads constructor(
             }
         }
 
-        auth.currentUser?.let { startCloudSync(it) }
+        auth?.currentUser?.let { startCloudSync(it) }
 
         if (youTubeApi.isConfigured) {
             refreshFromYouTubeApi()
@@ -157,13 +158,14 @@ class EchotuberViewModel @JvmOverloads constructor(
     }
 
     private fun startCloudSync(user: FirebaseUser) {
+        val repo = cloudRepo ?: return
         if (syncedUid == user.uid && cloudSyncJobs.isNotEmpty()) return
         stopCloudSync()
         syncedUid = user.uid
 
         // Ensure initial profile doc exists with local prefs merged gently
         cloudSyncJobs += viewModelScope.launch {
-            cloudRepo.observeProfileSettings(user.uid)
+            repo.observeProfileSettings(user.uid)
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -177,7 +179,7 @@ class EchotuberViewModel @JvmOverloads constructor(
                         _uiState.update { it.copy(settings = mapped) }
                         prefsStore.save(mapped)
                     } else {
-                        cloudRepo.saveProfileSettings(
+                        repo.saveProfileSettings(
                             displayName = user.displayName ?: "Echotuber Member",
                             photoUrl = user.photoUrl?.toString(),
                             settings = _uiState.value.settings
@@ -187,7 +189,7 @@ class EchotuberViewModel @JvmOverloads constructor(
         }
 
         cloudSyncJobs += viewModelScope.launch {
-            cloudRepo.observeSubscriptions(user.uid)
+            repo.observeSubscriptions(user.uid)
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -205,7 +207,7 @@ class EchotuberViewModel @JvmOverloads constructor(
         }
 
         cloudSyncJobs += viewModelScope.launch {
-            cloudRepo.observeLibrary(user.uid)
+            repo.observeLibrary(user.uid)
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -232,7 +234,7 @@ class EchotuberViewModel @JvmOverloads constructor(
         }
 
         cloudSyncJobs += viewModelScope.launch {
-            cloudRepo.observeSearchHistory(user.uid)
+            repo.observeSearchHistory(user.uid)
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -295,10 +297,10 @@ class EchotuberViewModel @JvmOverloads constructor(
             } else state.searchHistory
             state.copy(searchQuery = trimmed, searchHistory = updatedHistory)
         }
-        val user = auth.currentUser
+        val user = auth?.currentUser
         if (user != null && trimmed.isNotEmpty() && !_uiState.value.settings.pauseSearchHistory) {
             viewModelScope.launch {
-                cloudRepo.addSearchHistory(trimmed)
+                cloudRepo?.addSearchHistory(trimmed)
             }
         }
         if (youTubeApi.isConfigured && trimmed.isNotEmpty()) {
@@ -319,8 +321,8 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     fun clearSearchHistory() {
         _uiState.update { it.copy(searchHistory = emptyList(), statusBanner = "Search history cleared") }
-        if (auth.currentUser != null) {
-            viewModelScope.launch { cloudRepo.clearSearchHistory() }
+        if (auth?.currentUser != null) {
+            viewModelScope.launch { cloudRepo?.clearSearchHistory() }
         }
     }
 
@@ -341,7 +343,7 @@ class EchotuberViewModel @JvmOverloads constructor(
                 showDownloadsSheet = false
             )
         }
-        if (auth.currentUser != null && !_uiState.value.settings.pauseWatchHistory) {
+        if (auth?.currentUser != null && !_uiState.value.settings.pauseWatchHistory) {
             syncLibraryForVideo(video.id)
         }
     }
@@ -376,9 +378,9 @@ class EchotuberViewModel @JvmOverloads constructor(
                 statusBanner = if (nowSubbed) "Subscribed to ${channel.name}" else "Unsubscribed from ${channel.name}"
             )
         }
-        if (auth.currentUser != null) {
+        if (auth?.currentUser != null) {
             viewModelScope.launch {
-                cloudRepo.setSubscription(channel, nowSubbed)
+                cloudRepo?.setSubscription(channel, nowSubbed)
             }
         }
     }
@@ -394,7 +396,7 @@ class EchotuberViewModel @JvmOverloads constructor(
                 statusBanner = if (!wasLiked) "Added to Liked Videos" else null
             )
         }
-        if (auth.currentUser != null) syncLibraryForVideo(videoId)
+        if (auth?.currentUser != null) syncLibraryForVideo(videoId)
     }
 
     fun toggleDislike(videoId: String) {
@@ -404,7 +406,7 @@ class EchotuberViewModel @JvmOverloads constructor(
             val likes = state.likedVideoIds - videoId
             state.copy(likedVideoIds = likes, dislikedVideoIds = dislikes)
         }
-        if (auth.currentUser != null) syncLibraryForVideo(videoId)
+        if (auth?.currentUser != null) syncLibraryForVideo(videoId)
     }
 
     fun toggleWatchLater(videoId: String) {
@@ -416,13 +418,14 @@ class EchotuberViewModel @JvmOverloads constructor(
                 statusBanner = if (!wasSaved) "Saved to Watch Later" else "Removed from Watch Later"
             )
         }
-        if (auth.currentUser != null) syncLibraryForVideo(videoId)
+        if (auth?.currentUser != null) syncLibraryForVideo(videoId)
     }
 
     private fun syncLibraryForVideo(videoId: String) {
+        val repo = cloudRepo ?: return
         val state = _uiState.value
         viewModelScope.launch {
-            cloudRepo.upsertLibraryState(
+            repo.upsertLibraryState(
                 videoId = videoId,
                 liked = state.likedVideoIds.contains(videoId),
                 disliked = state.dislikedVideoIds.contains(videoId),
@@ -490,9 +493,9 @@ class EchotuberViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(settings = updated) }
         viewModelScope.launch {
             prefsStore.save(updated)
-            val user = auth.currentUser
+            val user = auth?.currentUser
             if (user != null) {
-                cloudRepo.saveProfileSettings(
+                cloudRepo?.saveProfileSettings(
                     displayName = user.displayName ?: "Echotuber Member",
                     photoUrl = user.photoUrl?.toString(),
                     settings = updated
@@ -543,7 +546,7 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         super.onCleared()
-        auth.removeAuthStateListener(authListener)
+        auth?.removeAuthStateListener(authListener)
         stopCloudSync()
     }
 
