@@ -55,6 +55,7 @@ import com.example.data.AppTab
 import com.example.data.ThemeMode
 import com.example.data.VideoCatalog
 import com.example.ui.EchotuberViewModel
+import com.example.ui.components.EchotuberSplashOverlay
 import com.example.ui.components.FloatingGlassBottomNav
 import com.example.ui.components.FloatingGlassSideRail
 import com.example.ui.components.FloatingGlassTopBar
@@ -168,6 +169,7 @@ fun EchotuberApp(
 
     EchotuberTheme(darkTheme = darkTheme) {
         val glass = LocalLiquidGlass.current
+        var showSplash by remember { mutableStateOf(true) }
         val homeListState = rememberLazyListState()
         val subsListState = rememberLazyListState()
         val profileListState = rememberLazyListState()
@@ -278,6 +280,14 @@ fun EchotuberApp(
                                         onOpenSettings = { viewModel.showSettings(true) },
                                         onOpenDownloads = { viewModel.showDownloads(true) },
                                         onOpenLibrary = { viewModel.showLibrary(it) },
+                                        onOpenSearch = {
+                                            viewModel.selectTab(AppTab.HOME)
+                                            viewModel.setSearchActive(true)
+                                        },
+                                        onOpenNotifications = { viewModel.showNotifications(true) },
+                                        onOpenShortsTab = { viewModel.selectTab(AppTab.SHORTS) },
+                                        onPlayVideo = { viewModel.openVideo(it) },
+                                        onRefreshApi = { viewModel.refreshFromYouTubeApi() },
                                         onToggleDarkMode = {
                                             val next = if (darkTheme) ThemeMode.LIGHT else ThemeMode.DARK
                                             viewModel.updateSettings { it.copy(themeMode = next) }
@@ -465,6 +475,10 @@ fun EchotuberApp(
                     onDismiss = { viewModel.showLibrary(null) },
                     onSelectVideo = { viewModel.openVideo(it) }
                 )
+            }
+
+            if (showSplash && !inPipMode) {
+                EchotuberSplashOverlay(onFinished = { showSplash = false })
             }
         }
     }

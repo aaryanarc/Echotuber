@@ -27,6 +27,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,6 +102,7 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     private var cloudSyncJobs = mutableListOf<Job>()
     private var syncedUid: String? = null
+    private var searchDebounceJob: Job? = null
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
@@ -146,12 +148,17 @@ class EchotuberViewModel @JvmOverloads constructor(
             _uiState.update { it.copy(isLoadingFeed = true) }
             val trending = youTubeApi.fetchTrendingVideos()
             val shorts = youTubeApi.fetchShorts()
+            val errorMsg = trending.exceptionOrNull()?.message ?: shorts.exceptionOrNull()?.message
             _uiState.update { state ->
                 state.copy(
                     isLoadingFeed = false,
                     feedVideos = trending.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
                     shortsFeed = shorts.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.shortsFeed,
-                    statusBanner = if (trending.isSuccess) "Live YouTube v3 feed updated" else state.statusBanner
+                    statusBanner = when {
+                        trending.isSuccess && !trending.getOrNull().isNullOrEmpty() -> "Live YouTube v3 feed updated"
+                        errorMsg != null -> "YouTube API: ${errorMsg.take(64)}"
+                        else -> state.statusBanner
+                    }
                 )
             }
         }
@@ -271,6 +278,24 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     fun selectCategory(category: String) {
         _uiState.update { it.copy(selectedCategory = category) }
+        if (youTubeApi.isConfigured) {
+            if (category == "All") {
+                refreshFromYouTubeApi()
+            } else {
+                viewModelScope.launch {
+                    _uiState.update { it.copy(isLoadingFeed = true) }
+                    val res = youTubeApi.searchVideos(query = "$category videos")
+                    val err = res.exceptionOrNull()?.message
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoadingFeed = false,
+                            feedVideos = res.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
+                            statusBanner = if (err != null) "YouTube API: ${err.take(64)}" else state.statusBanner
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun selectChannelFilter(channelId: String?) {
@@ -287,9 +312,31 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        searchDebounceJob?.cancel()
+        val trimmed = query.trim()
+        if (youTubeApi.isConfigured) {
+            searchDebounceJob = viewModelScope.launch {
+                delay(480L)
+                if (trimmed.length >= 2) {
+                    _uiState.update { it.copy(isLoadingFeed = true) }
+                    val res = youTubeApi.searchVideos(trimmed)
+                    val err = res.exceptionOrNull()?.message
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoadingFeed = false,
+                            feedVideos = res.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
+                            statusBanner = if (err != null) "YouTube API: ${err.take(64)}" else state.statusBanner
+                        )
+                    }
+                } else if (trimmed.isEmpty()) {
+                    refreshFromYouTubeApi()
+                }
+            }
+        }
     }
 
     fun submitSearch(query: String) {
+        searchDebounceJob?.cancel()
         val trimmed = query.trim()
         _uiState.update { state ->
             val updatedHistory = if (trimmed.isNotEmpty() && !state.settings.pauseSearchHistory) {
@@ -304,13 +351,15 @@ class EchotuberViewModel @JvmOverloads constructor(
             }
         }
         if (youTubeApi.isConfigured && trimmed.isNotEmpty()) {
-            viewModelScope.launch {
+            searchDebounceJob = viewModelScope.launch {
                 _uiState.update { it.copy(isLoadingFeed = true) }
                 val res = youTubeApi.searchVideos(trimmed)
+                val err = res.exceptionOrNull()?.message
                 _uiState.update { state ->
                     state.copy(
                         isLoadingFeed = false,
-                        feedVideos = res.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.feedVideos
+                        feedVideos = res.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
+                        statusBanner = if (err != null) "YouTube API: ${err.take(64)}" else state.statusBanner
                     )
                 }
             }
@@ -362,7 +411,7 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     fun playNextVideo() {
         val current = _uiState.value.activeVideo ?: return
-        val list = VideoCatalog.videos
+        val list = _uiState.value.feedVideos.ifEmpty { VideoCatalog.videos }
         val idx = list.indexOfFirst { it.id == current.id }
         val next = list[(idx + 1) % list.size]
         openVideo(next)

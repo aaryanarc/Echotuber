@@ -186,16 +186,30 @@ fun FloatingGlassTopBar(
                     .testTag("home_app_logo")
             )
 
-            // Frosted Liquid Glass Search Bar Pill
+            // Pure Liquid Glass Search Bar Pill
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(42.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(if (glass.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (glass.isDark) {
+                                listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f))
+                            } else {
+                                listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.44f))
+                            }
+                        )
+                    )
                     .border(
-                        width = 0.85.dp,
-                        color = if (searchActive) glass.accentSecondary.copy(alpha = 0.7f) else glass.rimTop.copy(alpha = 0.5f),
+                        width = if (searchActive) 1.25.dp else 0.9.dp,
+                        brush = Brush.linearGradient(
+                            colors = if (searchActive) {
+                                listOf(Color.White.copy(alpha = 0.85f), glass.accentSecondary.copy(alpha = 0.8f))
+                            } else {
+                                listOf(Color.White.copy(alpha = 0.72f), glass.rimBottom)
+                            }
+                        ),
                         shape = RoundedCornerShape(50)
                     )
                     .clickable { onSearchActiveChange(true) }
@@ -211,8 +225,8 @@ fun FloatingGlassTopBar(
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
-                        tint = if (searchActive) glass.accentSecondary else glass.textMuted,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (searchActive) glass.accentSecondary else glass.textPrimary.copy(alpha = 0.78f),
+                        modifier = Modifier.size(19.dp)
                     )
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
@@ -855,7 +869,7 @@ fun FloatingGlassBottomNav(
                     label = "nav_pill_slide"
                 )
 
-                // Sliding liquid glass active capsule pill
+                // Sliding pure liquid glass active capsule bubble with top meniscus sheen
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
@@ -863,14 +877,26 @@ fun FloatingGlassBottomNav(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(28.dp))
                         .background(
-                            Brush.linearGradient(
-                                colors = listOf(glass.pillActiveStart, glass.pillActiveEnd)
+                            Brush.verticalGradient(
+                                colors = if (glass.isDark) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.28f),
+                                        glass.pillActiveStart,
+                                        glass.pillActiveEnd
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.92f),
+                                        glass.pillActiveStart,
+                                        glass.pillActiveEnd
+                                    )
+                                }
                             )
                         )
                         .border(
-                            width = 1.dp,
+                            width = 1.1.dp,
                             brush = Brush.linearGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.65f), glass.accentSecondary.copy(alpha = 0.35f))
+                                colors = listOf(Color.White.copy(alpha = 0.88f), glass.accentSecondary.copy(alpha = 0.42f))
                             ),
                             shape = RoundedCornerShape(28.dp)
                         )

@@ -36,10 +36,24 @@ class YouTubeApiClient {
             if (!isConfigured) {
                 return@withContext Result.failure(IllegalStateException("YOUTUBE_API_KEY not configured"))
             }
+            val region = java.util.Locale.getDefault().country
+                .takeIf { it.length == 2 && it.all(Char::isLetter) }
+                ?.uppercase()
+                ?: "US"
             val url = "https://www.googleapis.com/youtube/v3/videos" +
-                "?part=snippet,contentDetails,statistics,status&chart=mostPopular&regionCode=US" +
+                "?part=snippet,contentDetails,statistics,status&chart=mostPopular&regionCode=$region" +
                 "&maxResults=$maxResults&key=${encode(apiKey)}"
-            executeVideosRequest(url, isShort = false)
+            val primary = executeVideosRequest(url, isShort = false)
+            if (primary.isSuccess && !primary.getOrNull().isNullOrEmpty()) {
+                return@withContext primary
+            }
+            if (region != "US") {
+                val fallbackUrl = "https://www.googleapis.com/youtube/v3/videos" +
+                    "?part=snippet,contentDetails,statistics,status&chart=mostPopular&regionCode=US" +
+                    "&maxResults=$maxResults&key=${encode(apiKey)}"
+                return@withContext executeVideosRequest(fallbackUrl, isShort = false)
+            }
+            primary
         }
 
     suspend fun searchVideos(query: String, shortsOnly: Boolean = false, maxResults: Int = 12): Result<List<VideoItem>> =
@@ -56,7 +70,7 @@ class YouTubeApiClient {
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        throw IllegalStateException("YouTube API HTTP ${response.code}")
+                        throw IllegalStateException(parseApiError(response.code, body))
                     }
                     val root = JSONObject(body)
                     val items = root.optJSONArray("items") ?: return@withContext Result.success(emptyList())
@@ -73,7 +87,7 @@ class YouTubeApiClient {
                     executeVideosRequest(detailsUrl, isShort = shortsOnly)
                 }
             } catch (e: Exception) {
-                Log.w("YouTubeApiClient", "Search failed: ${e.message}", e)
+                Log.w("YouTubeApiClient", "Search failed: ${sanitize(e.message)}", e)
                 Result.failure(e)
             }
         }
@@ -87,7 +101,7 @@ class YouTubeApiClient {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("YouTube API HTTP ${response.code}")
+                    throw IllegalStateException(parseApiError(response.code, body))
                 }
                 val root = JSONObject(body)
                 val items = root.optJSONArray("items") ?: return Result.success(emptyList())
@@ -149,9 +163,27 @@ class YouTubeApiClient {
                 Result.success(parsed)
             }
         } catch (e: Exception) {
-            Log.w("YouTubeApiClient", "YouTube API request failed: ${e.message}", e)
+            Log.w("YouTubeApiClient", "YouTube API request failed: ${sanitize(e.message)}", e)
             Result.failure(e)
         }
+    }
+
+    private fun parseApiError(httpCode: Int, body: String): String {
+        val apiMsg = try {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return if (apiMsg.isNotBlank()) {
+            "HTTP $httpCode: ${sanitize(apiMsg)}"
+        } else {
+            "YouTube API HTTP $httpCode"
+        }
+    }
+
+    private fun sanitize(message: String?): String {
+        val raw = message.orEmpty()
+        return if (apiKey.isNotEmpty()) raw.replace(apiKey, "<key>") else raw
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")

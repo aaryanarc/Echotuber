@@ -83,9 +83,11 @@ fun HomeScreen(
         val q = uiState.searchQuery.trim()
         uiState.feedVideos.filter { video ->
             val matchesCategory = uiState.selectedCategory == "All" ||
+                video.youtubeVideoId != null ||
                 video.category.equals(uiState.selectedCategory, ignoreCase = true) ||
                 (uiState.selectedCategory == "Live" && video.liveStream)
             val matchesQuery = q.isEmpty() ||
+                video.youtubeVideoId != null ||
                 video.title.contains(q, ignoreCase = true) ||
                 video.channelName.contains(q, ignoreCase = true) ||
                 video.category.contains(q, ignoreCase = true)
