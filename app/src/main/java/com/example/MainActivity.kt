@@ -252,7 +252,8 @@ fun EchotuberApp(
                                         onRemoveDownload = { viewModel.removeDownload(it) },
                                         onWatchLaterClick = { viewModel.toggleWatchLater(it) },
                                         onSearchHistoryClick = { viewModel.submitSearch(it) },
-                                        onRefreshFeed = { viewModel.refreshFromYouTubeApi() }
+                                        onRefreshFeed = { viewModel.refreshFromYouTubeApi() },
+                                        onLoadMore = { viewModel.loadMoreVideos() }
                                     )
                                     AppTab.SHORTS -> ShortsScreen(
                                         uiState = uiState,
@@ -261,6 +262,8 @@ fun EchotuberApp(
                                         onToggleSubscribe = { viewModel.toggleSubscription(it) },
                                         onDownloadClick = { viewModel.downloadVideo(it) },
                                         onAddComment = { videoId, text -> viewModel.addComment(videoId, text) },
+                                        onLoadMoreShorts = { viewModel.loadMoreShorts() },
+                                        onOpenComments = { viewModel.loadCommentsForVideo(it) },
                                         localUriProvider = { viewModel.localVideoUriOrNull(it) }
                                     )
                                     AppTab.SUBSCRIPTIONS -> SubscriptionsScreen(
@@ -395,6 +398,8 @@ fun EchotuberApp(
                         isWatchLater = uiState.watchLaterVideoIds.contains(activeVideo.id),
                         downloadRecord = uiState.downloads[activeVideo.id],
                         comments = uiState.comments,
+                        loadingComments = uiState.loadingCommentsVideoId == activeVideo.id,
+                        upNextVideos = uiState.feedVideos,
                         onMinimize = { viewModel.minimizePlayer() },
                         onEnterPip = {
                             if (uiState.settings.pipEnabled && activeVideo.youtubeVideoId == null) {

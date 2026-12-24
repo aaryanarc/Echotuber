@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -102,6 +105,8 @@ fun ShortsScreen(
     onToggleSubscribe: (Channel) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
     onAddComment: (String, String) -> Unit,
+    onLoadMoreShorts: () -> Unit = {},
+    onOpenComments: (VideoItem) -> Unit = {},
     localUriProvider: (String) -> String?,
     modifier: Modifier = Modifier
 ) {
@@ -109,6 +114,12 @@ fun ShortsScreen(
     val context = LocalContext.current
     val shorts = uiState.shortsFeed.ifEmpty { VideoCatalog.shorts }
     val pagerState = rememberPagerState(pageCount = { shorts.size })
+
+    LaunchedEffect(pagerState.currentPage, shorts.size, uiState.hasMoreShorts, uiState.isLoadingMoreShorts) {
+        if (uiState.hasMoreShorts && !uiState.isLoadingMoreShorts && pagerState.currentPage >= (shorts.size - 3).coerceAtLeast(0)) {
+            onLoadMoreShorts()
+        }
+    }
 
     var muted by remember { mutableStateOf(false) }
     var activeCommentsShort by remember { mutableStateOf<VideoItem?>(null) }
@@ -323,7 +334,10 @@ fun ShortsScreen(
                     label = commentCount.toString(),
                     contentDescription = "Comments",
                     testTag = "shorts_comment_${item.id}",
-                    onClick = { activeCommentsShort = item }
+                    onClick = {
+                        activeCommentsShort = item
+                        onOpenComments(item)
+                    }
                 )
 
                 // DESCRIPTION
@@ -536,27 +550,72 @@ fun ShortsScreen(
                     )
                 }
 
-                if (sheetComments.isEmpty()) {
+                val isLoadingComments = uiState.loadingCommentsVideoId == shortItem.id
+                if (isLoadingComments && sheetComments.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = glass.accentSecondary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Loading YouTube comments...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textMuted
+                        )
+                    }
+                } else if (sheetComments.isEmpty()) {
                     Text(
                         text = "No comments yet — start the conversation!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.textMuted
                     )
                 } else {
-                    sheetComments.forEach { c ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "${c.author} • ${c.timeAgo}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = glass.textMuted
-                            )
-                            Text(
-                                text = c.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = glass.textPrimary
-                            )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(sheetComments, key = { it.id }) { c ->
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${c.author} • ${c.timeAgo}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (c.likes > 0) {
+                                        Text(
+                                            text = "👍 ${c.likes}",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp,
+                                            color = glass.textMuted
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = c.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textPrimary
+                                )
+                                GlassDivider(Modifier.fillMaxWidth().padding(top = 6.dp))
+                            }
                         }
-                        GlassDivider(Modifier.fillMaxWidth())
                     }
                 }
             }

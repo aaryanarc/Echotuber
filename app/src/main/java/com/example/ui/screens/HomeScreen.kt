@@ -35,7 +35,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +76,7 @@ fun HomeScreen(
     onWatchLaterClick: (String) -> Unit,
     onSearchHistoryClick: (String) -> Unit,
     onRefreshFeed: () -> Unit,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
@@ -92,6 +95,20 @@ fun HomeScreen(
                 video.channelName.contains(q, ignoreCase = true) ||
                 video.category.contains(q, ignoreCase = true)
             matchesCategory && matchesQuery
+        }
+    }
+
+    LaunchedEffect(listState, uiState.hasMoreVideos, uiState.isLoadingMoreVideos, uiState.isLoadingFeed) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to layout.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (uiState.hasMoreVideos && !uiState.isLoadingMoreVideos && !uiState.isLoadingFeed &&
+                total > 0 && lastVisible >= total - 3
+            ) {
+                onLoadMore()
+            }
         }
     }
 
@@ -366,6 +383,47 @@ fun HomeScreen(
                     context.startActivity(Intent.createChooser(share, "Share video"))
                 }
             )
+        }
+
+        if (uiState.isLoadingMoreVideos || uiState.hasMoreVideos) {
+            item(key = "load_more_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (uiState.isLoadingMoreVideos) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = glass.accentSecondary
+                            )
+                            Text(
+                                text = "Loading more YouTube videos...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glass.textMuted
+                            )
+                        }
+                    } else {
+                        LiquidGlassButton(
+                            onClick = onLoadMore,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            testTag = "home_load_more_button"
+                        ) {
+                            Text(
+                                text = "Load More Videos",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = glass.accentSecondary
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

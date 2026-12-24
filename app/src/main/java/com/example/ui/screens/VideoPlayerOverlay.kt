@@ -200,6 +200,8 @@ fun VideoPlayerScreen(
     isWatchLater: Boolean,
     downloadRecord: DownloadRecord?,
     comments: List<VideoComment>,
+    loadingComments: Boolean = false,
+    upNextVideos: List<VideoItem> = VideoCatalog.videos,
     onMinimize: () -> Unit,
     onEnterPip: () -> Unit,
     onToggleSubscribe: () -> Unit,
@@ -226,6 +228,7 @@ fun VideoPlayerScreen(
     var showPlayerSettingsSheet by remember { mutableStateOf(false) }
     var seekFeedbackText by remember { mutableStateOf<String?>(null) }
     var commentDraft by remember { mutableStateOf("") }
+    var showAllComments by remember(video.id) { mutableStateOf(false) }
 
     BackHandler(enabled = !inPipMode) { onMinimize() }
 
@@ -303,8 +306,8 @@ fun VideoPlayerScreen(
     val videoComments = remember(comments, video.id) {
         comments.filter { it.videoId == video.id }
     }
-    val upNext = remember(video.id) {
-        VideoCatalog.videos.filterNot { it.id == video.id }
+    val upNext = remember(video.id, upNextVideos) {
+        upNextVideos.ifEmpty { VideoCatalog.videos }.filterNot { it.id == video.id }.take(14)
     }
 
     LiquidGlassBackdrop(scrollParallax = 0f) {
@@ -888,20 +891,79 @@ fun VideoPlayerScreen(
                                 )
                             }
 
-                            videoComments.take(4).forEach { c ->
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (loadingComments && videoComments.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = glass.accentSecondary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "${c.author} • ${c.timeAgo}",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = "Loading YouTube comments...",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = glass.textMuted
                                     )
-                                    Text(
-                                        text = c.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = glass.textPrimary
-                                    )
                                 }
-                                GlassDivider(Modifier.fillMaxWidth())
+                            } else if (videoComments.isEmpty()) {
+                                Text(
+                                    text = "No comments yet — be the first to comment!",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textMuted
+                                )
+                            } else {
+                                val displayed = if (showAllComments) videoComments else videoComments.take(6)
+                                displayed.forEach { c ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${c.author} • ${c.timeAgo}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = glass.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (c.likes > 0) {
+                                                Text(
+                                                    text = "👍 ${c.likes}",
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 10.sp,
+                                                    color = glass.textMuted
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = c.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = glass.textPrimary
+                                        )
+                                    }
+                                    GlassDivider(Modifier.fillMaxWidth())
+                                }
+                                if (videoComments.size > 6) {
+                                    LiquidGlassButton(
+                                        onClick = { showAllComments = !showAllComments },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        testTag = "toggle_all_comments"
+                                    ) {
+                                        Text(
+                                            text = if (showAllComments) "Show fewer comments" else "Show all ${videoComments.size} comments",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = glass.accentSecondary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -945,15 +1007,29 @@ fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(id = nextVideo.thumbnailRes),
-                                contentDescription = nextVideo.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(126.dp)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
+                            if (nextVideo.thumbnailUrl != null) {
+                                AsyncImage(
+                                    model = nextVideo.thumbnailUrl,
+                                    contentDescription = nextVideo.title,
+                                    placeholder = painterResource(id = nextVideo.thumbnailRes),
+                                    error = painterResource(id = nextVideo.thumbnailRes),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = nextVideo.thumbnailRes),
+                                    contentDescription = nextVideo.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            }
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)

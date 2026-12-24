@@ -11,6 +11,11 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+data class YouTubeVideoPage(
+    val videos: List<VideoItem>,
+    val nextPageToken: String? = null
+)
+
 /**
  * Real YouTube Data API v3 client powered by BuildConfig.YOUTUBE_API_KEY
  * injected from AI Studio Secrets via the Secrets Gradle Plugin.
@@ -32,6 +37,9 @@ class YouTubeApiClient {
         get() = apiKey.isNotEmpty() && apiKey != "MY_YOUTUBE_API_KEY"
 
     suspend fun fetchTrendingVideos(maxResults: Int = 14): Result<List<VideoItem>> =
+        fetchTrendingPage(pageToken = null, maxResults = maxResults).map { it.videos }
+
+    suspend fun fetchTrendingPage(pageToken: String? = null, maxResults: Int = 14): Result<YouTubeVideoPage> =
         withContext(Dispatchers.IO) {
             if (!isConfigured) {
                 return@withContext Result.failure(IllegalStateException("YOUTUBE_API_KEY not configured"))
@@ -40,31 +48,41 @@ class YouTubeApiClient {
                 .takeIf { it.length == 2 && it.all(Char::isLetter) }
                 ?.uppercase()
                 ?: "US"
+            val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${encode(pageToken)}" else ""
             val url = "https://www.googleapis.com/youtube/v3/videos" +
                 "?part=snippet,contentDetails,statistics,status&chart=mostPopular&regionCode=$region" +
-                "&maxResults=$maxResults&key=${encode(apiKey)}"
-            val primary = executeVideosRequest(url, isShort = false)
-            if (primary.isSuccess && !primary.getOrNull().isNullOrEmpty()) {
+                "&maxResults=$maxResults$tokenParam&key=${encode(apiKey)}"
+            val primary = executeVideosPageRequest(url, isShort = false)
+            if (primary.isSuccess && !primary.getOrNull()?.videos.isNullOrEmpty()) {
                 return@withContext primary
             }
-            if (region != "US") {
+            if (region != "US" && pageToken.isNullOrBlank()) {
                 val fallbackUrl = "https://www.googleapis.com/youtube/v3/videos" +
                     "?part=snippet,contentDetails,statistics,status&chart=mostPopular&regionCode=US" +
                     "&maxResults=$maxResults&key=${encode(apiKey)}"
-                return@withContext executeVideosRequest(fallbackUrl, isShort = false)
+                return@withContext executeVideosPageRequest(fallbackUrl, isShort = false)
             }
             primary
         }
 
     suspend fun searchVideos(query: String, shortsOnly: Boolean = false, maxResults: Int = 12): Result<List<VideoItem>> =
+        searchVideosPage(query = query, shortsOnly = shortsOnly, pageToken = null, maxResults = maxResults).map { it.videos }
+
+    suspend fun searchVideosPage(
+        query: String,
+        shortsOnly: Boolean = false,
+        pageToken: String? = null,
+        maxResults: Int = 12
+    ): Result<YouTubeVideoPage> =
         withContext(Dispatchers.IO) {
             if (!isConfigured) {
                 return@withContext Result.failure(IllegalStateException("YOUTUBE_API_KEY not configured"))
             }
             val durationParam = if (shortsOnly) "&videoDuration=short" else ""
+            val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${encode(pageToken)}" else ""
             val url = "https://www.googleapis.com/youtube/v3/search" +
                 "?part=snippet&type=video&videoEmbeddable=true&safeSearch=moderate&maxResults=$maxResults" +
-                "$durationParam&q=${encode(query)}&key=${encode(apiKey)}"
+                "$durationParam$tokenParam&q=${encode(query)}&key=${encode(apiKey)}"
             try {
                 val request = Request.Builder().url(url).build()
                 client.newCall(request).execute().use { response ->
@@ -73,18 +91,24 @@ class YouTubeApiClient {
                         throw IllegalStateException(parseApiError(response.code, body))
                     }
                     val root = JSONObject(body)
-                    val items = root.optJSONArray("items") ?: return@withContext Result.success(emptyList())
+                    val nextToken = root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                    val items = root.optJSONArray("items")
+                        ?: return@withContext Result.success(YouTubeVideoPage(emptyList(), null))
                     val ids = buildList {
                         for (i in 0 until items.length()) {
                             val id = items.optJSONObject(i)?.optJSONObject("id")?.optString("videoId").orEmpty()
                             if (id.isNotBlank()) add(id)
                         }
                     }
-                    if (ids.isEmpty()) return@withContext Result.success(emptyList())
+                    if (ids.isEmpty()) {
+                        return@withContext Result.success(YouTubeVideoPage(emptyList(), nextToken))
+                    }
                     val detailsUrl = "https://www.googleapis.com/youtube/v3/videos" +
                         "?part=snippet,contentDetails,statistics,status&id=${encode(ids.joinToString(","))}" +
                         "&key=${encode(apiKey)}"
-                    executeVideosRequest(detailsUrl, isShort = shortsOnly)
+                    executeVideosPageRequest(detailsUrl, isShort = shortsOnly).map { page ->
+                        page.copy(nextPageToken = nextToken)
+                    }
                 }
             } catch (e: Exception) {
                 Log.w("YouTubeApiClient", "Search failed: ${sanitize(e.message)}", e)
@@ -93,9 +117,64 @@ class YouTubeApiClient {
         }
 
     suspend fun fetchShorts(maxResults: Int = 10): Result<List<VideoItem>> =
-        searchVideos(query = "#shorts cinematic 4k", shortsOnly = true, maxResults = maxResults)
+        fetchShortsPage(pageToken = null, maxResults = maxResults).map { it.videos }
 
-    private fun executeVideosRequest(url: String, isShort: Boolean): Result<List<VideoItem>> {
+    suspend fun fetchShortsPage(pageToken: String? = null, maxResults: Int = 10): Result<YouTubeVideoPage> =
+        searchVideosPage(query = "#shorts cinematic 4k", shortsOnly = true, pageToken = pageToken, maxResults = maxResults)
+
+    suspend fun fetchVideoComments(
+        appVideoId: String,
+        youtubeVideoId: String,
+        maxResults: Int = 20
+    ): Result<List<VideoComment>> = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext Result.failure(IllegalStateException("YOUTUBE_API_KEY not configured"))
+        }
+        val url = "https://www.googleapis.com/youtube/v3/commentThreads" +
+            "?part=snippet&videoId=${encode(youtubeVideoId)}&order=relevance" +
+            "&maxResults=$maxResults&textFormat=plainText&key=${encode(apiKey)}"
+        try {
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 403 && body.contains("commentsDisabled", ignoreCase = true)) {
+                    return@withContext Result.success(emptyList())
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(parseApiError(response.code, body))
+                }
+                val root = JSONObject(body)
+                val items = root.optJSONArray("items") ?: return@withContext Result.success(emptyList())
+                val parsed = mutableListOf<VideoComment>()
+                for (i in 0 until items.length()) {
+                    val thread = items.optJSONObject(i) ?: continue
+                    val top = thread.optJSONObject("snippet")?.optJSONObject("topLevelComment") ?: continue
+                    val snippet = top.optJSONObject("snippet") ?: continue
+                    val commentId = top.optString("id", "yt_c_$i")
+                    val author = snippet.optString("authorDisplayName", "YouTube Viewer").trim()
+                    val text = snippet.optString("textDisplay", "").trim()
+                    if (text.isBlank()) continue
+                    val published = snippet.optString("publishedAt", "").take(10).ifBlank { "Recent" }
+                    val likes = snippet.optInt("likeCount", 0)
+                    parsed += VideoComment(
+                        id = "ytc_$commentId",
+                        videoId = appVideoId,
+                        author = author.removePrefix("@"),
+                        handle = if (author.startsWith("@")) author else "@${author.lowercase().replace(Regex("[^a-z0-9]"), "").take(18)}",
+                        text = text,
+                        timeAgo = published,
+                        likes = likes
+                    )
+                }
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Log.w("YouTubeApiClient", "Comments failed: ${sanitize(e.message)}", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun executeVideosPageRequest(url: String, isShort: Boolean): Result<YouTubeVideoPage> {
         return try {
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
@@ -104,7 +183,8 @@ class YouTubeApiClient {
                     throw IllegalStateException(parseApiError(response.code, body))
                 }
                 val root = JSONObject(body)
-                val items = root.optJSONArray("items") ?: return Result.success(emptyList())
+                val nextToken = root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                val items = root.optJSONArray("items") ?: return Result.success(YouTubeVideoPage(emptyList(), null))
                 val parsed = mutableListOf<VideoItem>()
                 for (i in 0 until items.length()) {
                     val obj = items.optJSONObject(i) ?: continue
@@ -160,7 +240,7 @@ class YouTubeApiClient {
                         youtubeVideoId = videoId
                     )
                 }
-                Result.success(parsed)
+                Result.success(YouTubeVideoPage(parsed, nextToken))
             }
         } catch (e: Exception) {
             Log.w("YouTubeApiClient", "YouTube API request failed: ${sanitize(e.message)}", e)
