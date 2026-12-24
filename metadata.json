@@ -1,0 +1,6 @@
+{
+  "name": "Echotuber",
+  "description": "Liquid glass video streaming app with offline downloads, Picture-in-Picture, dark mode, and Google sign-in.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

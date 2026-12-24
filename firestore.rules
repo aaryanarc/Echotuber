@@ -1,0 +1,206 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidProfileSettings(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        data.videoQualityWifi in ['AUTO', 'HIGHER', 'DATA_SAVER'] &&
+        data.videoQualityMobile in ['AUTO', 'HIGHER', 'DATA_SAVER'] &&
+        data.downloadQuality in ['ASK', 'Q1080P', 'Q720P', 'Q360P', 'Q144P'] &&
+        data.wifiOnlyDownloads is bool &&
+        data.recommendedDownloads is bool &&
+        data.pipEnabled is bool &&
+        data.autoplayEnabled is bool &&
+        data.backgroundAudio is bool &&
+        data.captionsEnabled is bool &&
+        data.captionSize in ['SMALL', 'NORMAL', 'LARGE'] &&
+        data.captionLanguage is string && data.captionLanguage.size() >= 2 && data.captionLanguage.size() <= 40 &&
+        data.doubleTapSeconds is int && data.doubleTapSeconds >= 5 && data.doubleTapSeconds <= 60 &&
+        data.defaultSpeed is number && data.defaultSpeed >= 0.25 && data.defaultSpeed <= 2.0 &&
+        data.playbackInFeeds in ['ALWAYS', 'WIFI_ONLY', 'OFF'] &&
+        data.restrictedMode is bool &&
+        data.pauseWatchHistory is bool &&
+        data.pauseSearchHistory is bool &&
+        data.breakReminder is bool &&
+        data.bedtimeReminder is bool &&
+        data.notifySubscriptions is bool &&
+        data.notifyRecommended is bool &&
+        data.notifyComments is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSubscription(data, userId, channelId) {
+      return data.userId == userId &&
+        data.channelId == channelId &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 100 &&
+        data.channelHandle is string && data.channelHandle.size() >= 1 && data.channelHandle.size() <= 60 &&
+        data.notificationsEnabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLibraryState(data, userId, videoId) {
+      return data.userId == userId &&
+        data.videoId == videoId &&
+        data.liked is bool &&
+        data.disliked is bool &&
+        data.savedWatchLater is bool &&
+        data.watched is bool &&
+        data.lastPositionMs is int && data.lastPositionMs >= 0 && data.lastPositionMs <= 86400000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSearchEntry(data, userId) {
+      return data.userId == userId &&
+        data.query is string && data.query.size() >= 1 && data.query.size() <= 120 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        docId == 'main' &&
+        isValidId(docId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'themeMode', 'videoQualityWifi', 'videoQualityMobile',
+          'downloadQuality', 'wifiOnlyDownloads', 'recommendedDownloads', 'pipEnabled',
+          'autoplayEnabled', 'backgroundAudio', 'captionsEnabled', 'captionSize',
+          'captionLanguage', 'doubleTapSeconds', 'defaultSpeed', 'playbackInFeeds',
+          'restrictedMode', 'pauseWatchHistory', 'pauseSearchHistory', 'breakReminder',
+          'bedtimeReminder', 'notifySubscriptions', 'notifyRecommended', 'notifyComments',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'photoUrl', 'themeMode', 'videoQualityWifi', 'videoQualityMobile',
+          'downloadQuality', 'wifiOnlyDownloads', 'recommendedDownloads', 'pipEnabled',
+          'autoplayEnabled', 'backgroundAudio', 'captionsEnabled', 'captionSize',
+          'captionLanguage', 'doubleTapSeconds', 'defaultSpeed', 'playbackInFeeds',
+          'restrictedMode', 'pauseWatchHistory', 'pauseSearchHistory', 'breakReminder',
+          'bedtimeReminder', 'notifySubscriptions', 'notifyRecommended', 'notifyComments',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidProfileSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        docId == 'main' &&
+        isValidId(docId) &&
+        isValidProfileSettings(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoUrl', 'themeMode', 'videoQualityWifi', 'videoQualityMobile',
+          'downloadQuality', 'wifiOnlyDownloads', 'recommendedDownloads', 'pipEnabled',
+          'autoplayEnabled', 'backgroundAudio', 'captionsEnabled', 'captionSize',
+          'captionLanguage', 'doubleTapSeconds', 'defaultSpeed', 'playbackInFeeds',
+          'restrictedMode', 'pauseWatchHistory', 'pauseSearchHistory', 'breakReminder',
+          'bedtimeReminder', 'notifySubscriptions', 'notifyRecommended', 'notifyComments',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(docId);
+    }
+
+    match /users/{userId}/subscriptions/{channelId} {
+      allow get: if isOwner(userId) && isValidId(channelId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(channelId) &&
+        incoming().keys().hasAll([
+          'userId', 'channelId', 'channelName', 'channelHandle',
+          'notificationsEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'channelId', 'channelName', 'channelHandle',
+          'notificationsEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSubscription(incoming(), userId, channelId);
+      allow update: if isOwner(userId) &&
+        isValidId(channelId) &&
+        isValidSubscription(incoming(), userId, channelId) &&
+        incoming().userId == existing().userId &&
+        incoming().channelId == existing().channelId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'channelName', 'channelHandle', 'notificationsEnabled', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(channelId);
+    }
+
+    match /users/{userId}/library/{videoId} {
+      allow get: if isOwner(userId) && isValidId(videoId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(videoId) &&
+        incoming().keys().hasAll([
+          'userId', 'videoId', 'liked', 'disliked', 'savedWatchLater',
+          'watched', 'lastPositionMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'videoId', 'liked', 'disliked', 'savedWatchLater',
+          'watched', 'lastPositionMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidLibraryState(incoming(), userId, videoId);
+      allow update: if isOwner(userId) &&
+        isValidId(videoId) &&
+        isValidLibraryState(incoming(), userId, videoId) &&
+        incoming().userId == existing().userId &&
+        incoming().videoId == existing().videoId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'liked', 'disliked', 'savedWatchLater', 'watched', 'lastPositionMs', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(videoId);
+    }
+
+    match /users/{userId}/search_history/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(entryId) &&
+        incoming().keys().hasAll(['userId', 'query', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'query', 'createdAt', 'updatedAt']) &&
+        isValidSearchEntry(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(entryId) &&
+        isValidSearchEntry(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['query', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+  }
+}
