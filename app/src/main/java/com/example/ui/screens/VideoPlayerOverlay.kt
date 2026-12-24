@@ -1,9 +1,17 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -11,8 +19,12 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,12 +69,16 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -96,6 +112,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,6 +130,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.AppSettings
 import com.example.data.DownloadRecord
 import com.example.data.DownloadStatus
@@ -201,7 +221,7 @@ fun VideoPlayerScreen(
     downloadRecord: DownloadRecord?,
     comments: List<VideoComment>,
     loadingComments: Boolean = false,
-    upNextVideos: List<VideoItem> = VideoCatalog.videos,
+    upNextVideos: List<VideoItem> = emptyList(),
     onMinimize: () -> Unit,
     onEnterPip: () -> Unit,
     onToggleSubscribe: () -> Unit,
@@ -216,11 +236,14 @@ fun VideoPlayerScreen(
 ) {
     val glass = LocalLiquidGlass.current
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val channel = VideoCatalog.channelById(video.channelId)
     val isYouTubeEmbed = video.youtubeVideoId != null
 
     var showControls by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(player?.isPlaying == true) }
+    var isLooping by remember(video.id) { mutableStateOf(false) }
+    var isFullscreen by remember(video.id) { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(1L) }
     var playbackSpeed by remember { mutableFloatStateOf(settings.defaultSpeed) }
@@ -230,7 +253,38 @@ fun VideoPlayerScreen(
     var commentDraft by remember { mutableStateOf("") }
     var showAllComments by remember(video.id) { mutableStateOf(false) }
 
-    BackHandler(enabled = !inPipMode) { onMinimize() }
+    LaunchedEffect(player, isLooping) {
+        player?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
+
+    DisposableEffect(isFullscreen, activity) {
+        val window = activity?.window
+        if (window != null && activity != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (isFullscreen) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (isFullscreen && window != null && activity != null) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler(enabled = !inPipMode) {
+        if (isFullscreen) {
+            isFullscreen = false
+        } else {
+            onMinimize()
+        }
+    }
 
     LaunchedEffect(player) {
         if (player == null) {
@@ -275,7 +329,7 @@ fun VideoPlayerScreen(
             if (player != null) {
                 AndroidView(
                     factory = { ctx ->
-                        PlayerView(ctx).apply {
+                        (LayoutInflater.from(ctx).inflate(R.layout.echo_texture_player_view, null) as PlayerView).apply {
                             useController = false
                             this.player = player
                         }
@@ -307,20 +361,23 @@ fun VideoPlayerScreen(
         comments.filter { it.videoId == video.id }
     }
     val upNext = remember(video.id, upNextVideos) {
-        upNextVideos.ifEmpty { VideoCatalog.videos }.filterNot { it.id == video.id }.take(14)
+        upNextVideos.filterNot { it.id == video.id }.take(14)
     }
 
     LiquidGlassBackdrop(scrollParallax = 0f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding())
         ) {
-            // Video Viewport Container
+            // Video Viewport Container (explicit 16:9 in portrait, full screen in fullscreen)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .then(
+                        if (isFullscreen) Modifier.weight(1f).fillMaxSize()
+                        else Modifier.aspectRatio(16f / 9f)
+                    )
                     .background(Color.Black)
                     .then(
                         if (!isYouTubeEmbed && player != null) {
@@ -347,12 +404,28 @@ fun VideoPlayerScreen(
                     YouTubeEmbedOrFallback(
                         video = video,
                         ytId = video.youtubeVideoId,
-                        onMinimize = onMinimize
+                        isLooping = isLooping,
+                        isShort = video.isShort,
+                        onMinimize = onMinimize,
+                        modifier = Modifier.fillMaxSize()
                     )
+                    if (isFullscreen) {
+                        LiquidGlassIconButton(
+                            onClick = { isFullscreen = false },
+                            icon = Icons.Rounded.FullscreenExit,
+                            contentDescription = "Exit fullscreen",
+                            visualSize = 40.dp,
+                            tint = Color.White,
+                            testTag = "player_fullscreen_exit_overlay",
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                        )
+                    }
                 } else if (player != null) {
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(R.layout.echo_texture_player_view, null) as PlayerView).apply {
                                 useController = false
                                 this.player = player
                             }
@@ -605,23 +678,141 @@ fun VideoPlayerScreen(
                                     color = if (downloadRecord?.status == DownloadStatus.COMPLETED) EchoEmerald else Color.White.copy(alpha = 0.85f)
                                 )
                             }
-                            Slider(
-                                value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                                onValueChange = { frac ->
-                                    player?.seekTo((frac * durationMs).toLong())
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = glass.accentSecondary,
-                                    activeTrackColor = glass.accentPrimary,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.30f)
-                                ),
-                                modifier = Modifier.height(28.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Slider(
+                                    value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                                    onValueChange = { frac ->
+                                        player?.seekTo((frac * durationMs).toLong())
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = glass.accentSecondary,
+                                        activeTrackColor = glass.accentPrimary,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.30f)
+                                    ),
+                                    modifier = Modifier.weight(1f).height(28.dp)
+                                )
+                                LiquidGlassIconButton(
+                                    onClick = { isLooping = !isLooping },
+                                    icon = if (isLooping) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = if (isLooping) "Disable loop" else "Loop video",
+                                    visualSize = 34.dp,
+                                    iconSize = 18.dp,
+                                    tint = if (isLooping) glass.accentSecondary else Color.White,
+                                    testTag = "player_loop_button"
+                                )
+                                LiquidGlassIconButton(
+                                    onClick = { isFullscreen = !isFullscreen },
+                                    icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                                    visualSize = 34.dp,
+                                    iconSize = 20.dp,
+                                    tint = Color.White,
+                                    testTag = "player_fullscreen_button"
+                                )
+                            }
                         }
                     }
                 }
             }
 
+            // Compact non-blocking control strip directly below the video viewport (never overlays YouTube iframe!)
+            if (!isFullscreen && !inPipMode) {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(0.dp),
+                    strong = false,
+                    elevation = 4.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiquidGlassButton(
+                            onClick = onMinimize,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            testTag = "player_bar_minimize"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Minimize player",
+                                tint = glass.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Minimize", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (isYouTubeEmbed && video.youtubeVideoId != null) {
+                                LiquidGlassButton(
+                                    onClick = {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://www.youtube.com/watch?v=${video.youtubeVideoId}")
+                                        )
+                                        try {
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {
+                                            // No browser/YouTube app available
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    testTag = "player_bar_open_youtube"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = "Watch in YouTube",
+                                        tint = glass.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("YouTube", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                                }
+                            }
+                            LiquidGlassButton(
+                                onClick = { isLooping = !isLooping },
+                                accentTint = if (isLooping) glass.accentSecondary else null,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                testTag = "player_bar_loop"
+                            ) {
+                                Icon(
+                                    imageVector = if (isLooping) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = "Loop video",
+                                    tint = if (isLooping) Color.White else glass.textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isLooping) "Loop On" else "Loop",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isLooping) Color.White else glass.textPrimary
+                                )
+                            }
+                            LiquidGlassButton(
+                                onClick = { isFullscreen = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                testTag = "player_bar_fullscreen"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = "Fullscreen",
+                                    tint = glass.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Full", style = MaterialTheme.typography.labelMedium, color = glass.textPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isFullscreen) {
             // Scrollable metadata, actions, comments, and queue
             LazyColumn(
                 modifier = Modifier
@@ -657,7 +848,12 @@ fun VideoPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            ChannelAvatar(channel = channel, fallbackName = video.channelName, size = 42.dp)
+                            ChannelAvatar(
+                                channel = channel,
+                                fallbackName = video.channelName,
+                                size = 42.dp,
+                                avatarUrl = video.channelAvatarUrl
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
@@ -920,36 +1116,51 @@ fun VideoPlayerScreen(
                             } else {
                                 val displayed = if (showAllComments) videoComments else videoComments.take(6)
                                 displayed.forEach { c ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${c.author} • ${c.timeAgo}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = glass.textMuted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (c.likes > 0) {
-                                                Text(
-                                                    text = "👍 ${c.likes}",
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 10.sp,
-                                                    color = glass.textMuted
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = c.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = glass.textPrimary
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        ChannelAvatar(
+                                            channel = null,
+                                            fallbackName = c.author,
+                                            size = 30.dp,
+                                            avatarUrl = c.authorAvatarUrl
                                         )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${c.author} • ${c.timeAgo}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = glass.textMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (c.likes > 0) {
+                                                    Text(
+                                                        text = "👍 ${c.likes}",
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontSize = 10.sp,
+                                                        color = glass.textMuted
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = c.text,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = glass.textPrimary
+                                            )
+                                            GlassDivider(Modifier.fillMaxWidth().padding(top = 6.dp))
+                                        }
                                     }
-                                    GlassDivider(Modifier.fillMaxWidth())
                                 }
                                 if (videoComments.size > 6) {
                                     LiquidGlassButton(
@@ -1052,6 +1263,7 @@ fun VideoPlayerScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1123,72 +1335,114 @@ fun VideoPlayerScreen(
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+private class WebViewHolder(var view: WebView? = null)
+
 /**
- * YouTube IFrame embed WebView configured with an HTTPS package-name baseUrl/Referer
- * (fixes YouTube Error 153 / "Watch on YouTube") plus safe renderer-crash & error recovery.
+ * YouTube IFrame embed WebView configured with an HTTPS package-name
+ * baseUrl/Referer (fixes YouTube Error 153 / "Watch on YouTube"),
+ * WebChromeClient fullscreen video (onShowCustomView/onHideCustomView), loop
+ * support, lifecycle-aware pause/resume, safe teardown, and renderer-crash recovery.
  */
 @Composable
 internal fun YouTubeEmbedOrFallback(
     video: VideoItem,
     ytId: String,
+    isLooping: Boolean = false,
+    isShort: Boolean = false,
     onMinimize: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = remember(context) { context.findActivity() }
     var embedFailed by remember(ytId) { mutableStateOf(false) }
     var retryKey by remember(ytId) { mutableStateOf(0) }
-    var webViewRef by remember(ytId, retryKey) { mutableStateOf<WebView?>(null) }
+    val webViewHolder = remember(ytId, isLooping, retryKey) { WebViewHolder() }
+    var customView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val packageOrigin = remember(context) { "https://${context.packageName}" }
-    val embedHtml = remember(ytId, packageOrigin) {
+    val embedUrl = remember(ytId, packageOrigin, isLooping) {
         val safeId = ytId.replace(Regex("[^a-zA-Z0-9_\\-]"), "")
-        """
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-            <meta name="referrer" content="strict-origin-when-cross-origin">
-            <style>
-              html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-              iframe { width: 100%; height: 100%; border: 0; display: block; }
-            </style>
-          </head>
-          <body>
-            <iframe
-              src="https://www.youtube.com/embed/$safeId?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=$packageOrigin"
-              title="Echotuber Player"
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-              referrerpolicy="strict-origin-when-cross-origin"
-              allowfullscreen>
-            </iframe>
-          </body>
-        </html>
-        """.trimIndent()
+        val loopParam = if (isLooping) "&loop=1&playlist=$safeId" else ""
+        "https://www.youtube.com/embed/$safeId?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=$packageOrigin$loopParam"
     }
 
-    DisposableEffect(ytId, retryKey) {
+    fun exitCustomFullscreen() {
+        val view = customView ?: return
+        val decor = activity?.window?.decorView as? FrameLayout
+        decor?.removeView(view)
+        customView = null
+        try {
+            customViewCallback?.onCustomViewHidden()
+        } catch (_: Exception) {
+        }
+        customViewCallback = null
+        activity?.let { act ->
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            WindowCompat.getInsetsController(act.window, act.window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, webViewHolder) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewHolder.view ?: return@LifecycleEventObserver
+            try {
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> wv.onResume()
+                    Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                    else -> Unit
+                }
+            } catch (_: Exception) {
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            webViewRef?.let { wv ->
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(ytId, isLooping, retryKey) {
+        onDispose {
+            exitCustomFullscreen()
+            webViewHolder.view?.let { wv ->
+                webViewHolder.view = null
                 try {
                     wv.stopLoading()
-                    wv.loadUrl("about:blank")
-                    wv.removeAllViews()
+                    wv.onPause()
+                    wv.clearHistory()
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                     wv.destroy()
                 } catch (_: Exception) {
                     // Already torn down by renderer crash
                 }
             }
-            webViewRef = null
         }
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         if (!embedFailed) {
-            key(ytId, retryKey) {
+            key(ytId, isLooping, retryKey) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             setBackgroundColor(android.graphics.Color.BLACK)
+                            // Avoid forcing LAYER_TYPE_HARDWARE so emulators without /dev/dri/renderD128
+                            // do not crash the Chromium renderer while real GPUs stay accelerated via manifest.
+                            setLayerType(View.LAYER_TYPE_NONE, null)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                            }
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             this.settings.javaScriptEnabled = true
@@ -1198,7 +1452,38 @@ internal fun YouTubeEmbedOrFallback(
                             this.settings.mediaPlaybackRequiresUserGesture = false
                             this.settings.useWideViewPort = true
                             this.settings.loadWithOverviewMode = true
-                            webChromeClient = WebChromeClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun getDefaultVideoPoster(): Bitmap {
+                                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                                }
+
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    if (view == null || customView != null) {
+                                        callback?.onCustomViewHidden()
+                                        return
+                                    }
+                                    customView = view
+                                    customViewCallback = callback
+                                    val decor = activity?.window?.decorView as? FrameLayout
+                                    decor?.addView(
+                                        view,
+                                        FrameLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                    activity?.let { act ->
+                                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        val ctrl = WindowCompat.getInsetsController(act.window, act.window.decorView)
+                                        ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                        ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                                    }
+                                }
+
+                                override fun onHideCustomView() {
+                                    exitCustomFullscreen()
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun onReceivedError(
                                     view: WebView?,
@@ -1218,20 +1503,23 @@ internal fun YouTubeEmbedOrFallback(
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
-                                    Log.w("YouTubeEmbed", "WebView renderer gone for $ytId; falling back cleanly")
+                                    Log.w("YouTubeEmbed", "WebView renderer gone for $ytId; destroying and falling back cleanly")
+                                    if (view != null) {
+                                        try {
+                                            (view.parent as? ViewGroup)?.removeView(view)
+                                            view.destroy()
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                    if (webViewHolder.view === view) {
+                                        webViewHolder.view = null
+                                    }
                                     embedFailed = true
-                                    webViewRef = null
                                     return true
                                 }
                             }
-                            loadDataWithBaseURL(
-                                "$packageOrigin/",
-                                embedHtml,
-                                "text/html",
-                                "UTF-8",
-                                null
-                            )
-                            webViewRef = this
+                            loadUrl(embedUrl, mapOf("Referer" to "$packageOrigin/"))
+                            webViewHolder.view = this
                         }
                     },
                     update = { },

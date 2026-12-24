@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -82,6 +85,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.Channel
 import com.example.data.DownloadStatus
 import com.example.data.VideoCatalog
@@ -107,12 +111,64 @@ fun ShortsScreen(
     onAddComment: (String, String) -> Unit,
     onLoadMoreShorts: () -> Unit = {},
     onOpenComments: (VideoItem) -> Unit = {},
+    onRefreshShorts: () -> Unit = {},
     localUriProvider: (String) -> String?,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
     val context = LocalContext.current
-    val shorts = uiState.shortsFeed.ifEmpty { VideoCatalog.shorts }
+    val shorts = uiState.shortsFeed
+
+    if (shorts.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 28.dp)
+            ) {
+                if (uiState.isLoadingFeed) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
+                        strokeWidth = 2.5.dp,
+                        color = glass.accentSecondary
+                    )
+                    Text(
+                        text = "Loading live YouTube Shorts...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh Shorts",
+                        tint = glass.accentPrimary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = uiState.feedError ?: "No live Shorts loaded yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    LiquidGlassButton(
+                        onClick = onRefreshShorts,
+                        accentTint = glass.accentPrimary,
+                        strong = true,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        testTag = "shorts_retry_feed_button"
+                    ) {
+                        Text("Load Shorts", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val pagerState = rememberPagerState(pageCount = { shorts.size })
 
     LaunchedEffect(pagerState.currentPage, shorts.size, uiState.hasMoreShorts, uiState.isLoadingMoreShorts) {
@@ -135,6 +191,16 @@ fun ShortsScreen(
     ) { page ->
         val item = shorts[page]
         val isActivePage = pagerState.currentPage == page
+        val isSettledPage = pagerState.settledPage == page && isActivePage
+        var mountYouTubeWebView by remember(item.id, isSettledPage) { mutableStateOf(false) }
+        LaunchedEffect(isSettledPage, item.id) {
+            if (isSettledPage && item.youtubeVideoId != null) {
+                kotlinx.coroutines.delay(180L)
+                mountYouTubeWebView = true
+            } else {
+                mountYouTubeWebView = false
+            }
+        }
         val channel = VideoCatalog.channelById(item.channelId)
         val isLiked = uiState.likedVideoIds.contains(item.id)
         val isSaved = uiState.watchLaterVideoIds.contains(item.id)
@@ -149,25 +215,29 @@ fun ShortsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable { isPaused = !isPaused }
+                .then(
+                    if (playDirectMp4) Modifier.clickable { isPaused = !isPaused } else Modifier
+                )
         ) {
-            // Background Poster Thumbnail (visible while buffering or for API items)
-            if (item.thumbnailUrl != null) {
-                AsyncImage(
-                    model = item.thumbnailUrl,
-                    contentDescription = item.title,
-                    placeholder = painterResource(id = item.thumbnailRes),
-                    error = painterResource(id = item.thumbnailRes),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = item.thumbnailRes),
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            // Background Poster Thumbnail (visible until active WebView settles & mounts so zero flash/overlap)
+            if (!mountYouTubeWebView || playDirectMp4) {
+                if (item.thumbnailUrl != null) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        contentDescription = item.title,
+                        placeholder = painterResource(id = item.thumbnailRes),
+                        error = painterResource(id = item.thumbnailRes),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = item.thumbnailRes),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             // Active looping ExoPlayer only on the current visible page
@@ -205,7 +275,7 @@ fun ShortsScreen(
                 if (!playerError) {
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(R.layout.echo_texture_player_view, null) as PlayerView).apply {
                                 useController = false
                                 this.player = player
                             }
@@ -236,29 +306,46 @@ fun ShortsScreen(
                         Text("Retry", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     }
                 }
-            } else if (isActivePage && item.youtubeVideoId != null) {
+            } else if (mountYouTubeWebView && item.youtubeVideoId != null) {
                 YouTubeEmbedOrFallback(
                     video = item,
                     ytId = item.youtubeVideoId,
-                    onMinimize = null
+                    isLooping = true,
+                    isShort = true,
+                    onMinimize = null,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Atmospheric gradient scrim so all liquid glass controls gleam sharply
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.42f),
-                                0.35f to Color.Transparent,
-                                0.72f to Color.Black.copy(alpha = 0.35f),
-                                1.0f to Color.Black.copy(alpha = 0.88f)
+            // Slim edge scrims only (never covers the center video frame)
+            if (playDirectMp4) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.42f),
+                                    0.35f to Color.Transparent,
+                                    0.72f to Color.Black.copy(alpha = 0.35f),
+                                    1.0f to Color.Black.copy(alpha = 0.88f)
+                                )
                             )
                         )
-                    )
-            )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                )
+            }
 
             // Pause Indicator
             AnimatedVisibility(
@@ -300,14 +387,39 @@ fun ShortsScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
-                LiquidGlassIconButton(
-                    onClick = { muted = !muted },
-                    icon = if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                    contentDescription = if (muted) "Unmute" else "Mute",
-                    visualSize = 40.dp,
-                    tint = Color.White,
-                    testTag = "shorts_sound_button"
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.youtubeVideoId != null) {
+                        LiquidGlassIconButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://www.youtube.com/shorts/${item.youtubeVideoId}")
+                                )
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    // No browser/YouTube app available
+                                }
+                            },
+                            icon = Icons.Rounded.OpenInNew,
+                            contentDescription = "Open Short in YouTube",
+                            visualSize = 40.dp,
+                            tint = Color.White,
+                            testTag = "shorts_open_youtube_button"
+                        )
+                    }
+                    LiquidGlassIconButton(
+                        onClick = { muted = !muted },
+                        icon = if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = if (muted) "Unmute" else "Mute",
+                        visualSize = 40.dp,
+                        tint = Color.White,
+                        testTag = "shorts_sound_button"
+                    )
+                }
             }
 
             // Right-Side Vertical Stack of iOS 26 Liquid Glass Action Buttons
@@ -419,7 +531,12 @@ fun ShortsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ChannelAvatar(channel = channel, fallbackName = item.channelName, size = 36.dp)
+                    ChannelAvatar(
+                        channel = channel,
+                        fallbackName = item.channelName,
+                        size = 36.dp,
+                        avatarUrl = item.channelAvatarUrl
+                    )
                     Text(
                         text = item.channelHandle,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -585,35 +702,50 @@ fun ShortsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(sheetComments, key = { it.id }) { c ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${c.author} • ${c.timeAgo}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = glass.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (c.likes > 0) {
-                                        Text(
-                                            text = "👍 ${c.likes}",
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 10.sp,
-                                            color = glass.textMuted
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = c.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = glass.textPrimary
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                ChannelAvatar(
+                                    channel = null,
+                                    fallbackName = c.author,
+                                    size = 32.dp,
+                                    avatarUrl = c.authorAvatarUrl
                                 )
-                                GlassDivider(Modifier.fillMaxWidth().padding(top = 6.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${c.author} • ${c.timeAgo}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = glass.textMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (c.likes > 0) {
+                                            Text(
+                                                text = "👍 ${c.likes}",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                color = glass.textMuted
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = c.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = glass.textPrimary
+                                    )
+                                    GlassDivider(Modifier.fillMaxWidth().padding(top = 6.dp))
+                                }
                             }
                         }
                     }

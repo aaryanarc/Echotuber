@@ -104,6 +104,7 @@ fun ChannelAvatar(
     fallbackName: String,
     size: Dp = 40.dp,
     showUnreadRing: Boolean = false,
+    avatarUrl: String? = null,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
@@ -144,6 +145,16 @@ fun ChannelAvatar(
             fontWeight = FontWeight.Bold,
             fontSize = (size.value * 0.36f).sp
         )
+        if (!avatarUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = "$fallbackName avatar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
     }
 }
 
@@ -159,79 +170,74 @@ fun FloatingGlassTopBar(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
-    LiquidGlassSurface(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(28.dp),
-        strong = true,
-        elevation = 14.dp
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
+        // Brand / Logo anchored cleanly on the left corner
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(50),
+            strong = true,
+            elevation = 10.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .padding(start = 10.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .clickable {
+                    onSearchActiveChange(false)
+                    onSearchQueryChange("")
+                }
+                .testTag("home_app_logo")
         ) {
-            // App Logo in left corner (compact when actively searching so search input expands gracefully)
-            EchotuberLogo(
-                compact = searchActive,
-                modifier = Modifier
-                    .clickable {
-                        onSearchActiveChange(false)
-                        onSearchQueryChange("")
-                    }
-                    .testTag("home_app_logo")
-            )
+            Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                EchotuberLogo(compact = searchActive)
+            }
+        }
 
-            // Pure Liquid Glass Search Bar Pill
-            Box(
+        // Separate Search Bar + Notification Button anchored on the right side
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+        ) {
+            LiquidGlassSurface(
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (glass.isDark) {
-                                listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f))
-                            } else {
-                                listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.44f))
-                            }
-                        )
-                    )
-                    .border(
-                        width = if (searchActive) 1.25.dp else 0.9.dp,
-                        brush = Brush.linearGradient(
-                            colors = if (searchActive) {
-                                listOf(Color.White.copy(alpha = 0.85f), glass.accentSecondary.copy(alpha = 0.8f))
-                            } else {
-                                listOf(Color.White.copy(alpha = 0.72f), glass.rimBottom)
-                            }
-                        ),
-                        shape = RoundedCornerShape(50)
-                    )
+                    .height(46.dp)
                     .clickable { onSearchActiveChange(true) }
-                    .padding(horizontal = 12.dp)
                     .testTag("home_search_bar"),
-                contentAlignment = Alignment.CenterStart
+                shape = RoundedCornerShape(50),
+                strong = true,
+                elevation = 12.dp
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(
+                            width = if (searchActive) 1.25.dp else 0.9.dp,
+                            brush = Brush.linearGradient(
+                                colors = if (searchActive) {
+                                    listOf(Color.White.copy(alpha = 0.85f), glass.accentSecondary.copy(alpha = 0.8f))
+                                } else {
+                                    listOf(Color.White.copy(alpha = 0.7f), glass.rimBottom)
+                                }
+                            ),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
-                        tint = if (searchActive) glass.accentSecondary else glass.textPrimary.copy(alpha = 0.78f),
+                        tint = if (searchActive) glass.accentSecondary else glass.textPrimary.copy(alpha = 0.82f),
                         modifier = Modifier.size(19.dp)
                     )
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search...",
+                                text = "Search YouTube...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textMuted,
                                 maxLines = 1,
@@ -283,14 +289,14 @@ fun FloatingGlassTopBar(
                 }
             }
 
-            // Notification Bell Glass Icon Button
             Box {
                 LiquidGlassIconButton(
                     onClick = onNotificationsClick,
                     icon = Icons.Outlined.Notifications,
                     contentDescription = "Notifications",
-                    visualSize = 38.dp,
-                    iconSize = 19.dp,
+                    visualSize = 44.dp,
+                    iconSize = 20.dp,
+                    strong = true,
                     testTag = "notifications_button"
                 )
                 if (hasNotifications) {
@@ -716,7 +722,8 @@ fun VideoFeedCard(
                     channel = channel,
                     fallbackName = video.channelName,
                     size = 40.dp,
-                    showUnreadRing = channel?.hasUnread == true
+                    showUnreadRing = channel?.hasUnread == true,
+                    avatarUrl = video.channelAvatarUrl
                 )
                 Column(
                     modifier = Modifier.weight(1f),

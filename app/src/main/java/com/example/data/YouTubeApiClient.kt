@@ -120,7 +120,7 @@ class YouTubeApiClient {
         fetchShortsPage(pageToken = null, maxResults = maxResults).map { it.videos }
 
     suspend fun fetchShortsPage(pageToken: String? = null, maxResults: Int = 10): Result<YouTubeVideoPage> =
-        searchVideosPage(query = "#shorts cinematic 4k", shortsOnly = true, pageToken = pageToken, maxResults = maxResults)
+        searchVideosPage(query = "#shorts", shortsOnly = true, pageToken = pageToken, maxResults = maxResults)
 
     suspend fun fetchVideoComments(
         appVideoId: String,
@@ -156,6 +156,7 @@ class YouTubeApiClient {
                     if (text.isBlank()) continue
                     val published = snippet.optString("publishedAt", "").take(10).ifBlank { "Recent" }
                     val likes = snippet.optInt("likeCount", 0)
+                    val avatarUrl = snippet.optString("authorProfileImageUrl").takeIf { it.isNotBlank() }
                     parsed += VideoComment(
                         id = "ytc_$commentId",
                         videoId = appVideoId,
@@ -163,7 +164,8 @@ class YouTubeApiClient {
                         handle = if (author.startsWith("@")) author else "@${author.lowercase().replace(Regex("[^a-z0-9]"), "").take(18)}",
                         text = text,
                         timeAgo = published,
-                        likes = likes
+                        likes = likes,
+                        authorAvatarUrl = avatarUrl
                     )
                 }
                 Result.success(parsed)
@@ -172,6 +174,36 @@ class YouTubeApiClient {
             Log.w("YouTubeApiClient", "Comments failed: ${sanitize(e.message)}", e)
             Result.failure(e)
         }
+    }
+
+    private fun fetchChannelAvatars(channelIds: Set<String>): Map<String, String> {
+        if (channelIds.isEmpty()) return emptyMap()
+        val avatars = mutableMapOf<String, String>()
+        channelIds.chunked(50).forEach { chunk ->
+            val url = "https://www.googleapis.com/youtube/v3/channels" +
+                "?part=snippet&id=${encode(chunk.joinToString(","))}&key=${encode(apiKey)}"
+            try {
+                val request = Request.Builder().url(url).build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use
+                    val body = response.body?.string().orEmpty()
+                    val items = JSONObject(body).optJSONArray("items") ?: return@use
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val id = obj.optString("id")
+                        val thumbs = obj.optJSONObject("snippet")?.optJSONObject("thumbnails")
+                        val urlStr = thumbs?.optJSONObject("medium")?.optString("url")
+                            ?: thumbs?.optJSONObject("default")?.optString("url")
+                        if (id.isNotBlank() && !urlStr.isNullOrBlank()) {
+                            avatars[id] = urlStr
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("YouTubeApiClient", "Channel avatars fetch failed: ${sanitize(e.message)}")
+            }
+        }
+        return avatars
     }
 
     private fun executeVideosPageRequest(url: String, isShort: Boolean): Result<YouTubeVideoPage> {
@@ -240,7 +272,11 @@ class YouTubeApiClient {
                         youtubeVideoId = videoId
                     )
                 }
-                Result.success(YouTubeVideoPage(parsed, nextToken))
+                val channelAvatars = fetchChannelAvatars(parsed.map { it.channelId }.toSet())
+                val withAvatars = parsed.map { v ->
+                    v.copy(channelAvatarUrl = channelAvatars[v.channelId])
+                }
+                Result.success(YouTubeVideoPage(withAvatars, nextToken))
             }
         } catch (e: Exception) {
             Log.w("YouTubeApiClient", "YouTube API request failed: ${sanitize(e.message)}", e)

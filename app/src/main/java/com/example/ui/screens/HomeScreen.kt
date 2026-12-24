@@ -31,9 +31,11 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import com.example.ui.components.VideoFeedCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalLiquidGlass
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     uiState: EchotuberUiState,
@@ -75,6 +78,8 @@ fun HomeScreen(
     onRemoveDownload: (String) -> Unit,
     onWatchLaterClick: (String) -> Unit,
     onSearchHistoryClick: (String) -> Unit,
+    onRemoveSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     onRefreshFeed: () -> Unit,
     onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -112,15 +117,20 @@ fun HomeScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("home_video_list"),
-        contentPadding = PaddingValues(top = 128.dp, bottom = 160.dp, start = 14.dp, end = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    PullToRefreshBox(
+        isRefreshing = uiState.isLoadingFeed,
+        onRefresh = onRefreshFeed,
+        modifier = modifier.fillMaxSize()
     ) {
-        // Search history quick suggestions while searching
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_video_list"),
+            contentPadding = PaddingValues(top = 104.dp, bottom = 160.dp, start = 14.dp, end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+        // Search history quick suggestions while searching (with individual remove & Clear all)
         if (uiState.searchActive && uiState.searchHistory.isNotEmpty() && uiState.searchQuery.isEmpty()) {
             item(key = "search_suggestions") {
                 LiquidGlassSurface(shape = RoundedCornerShape(22.dp)) {
@@ -128,23 +138,83 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Recent Searches",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = glass.textMuted
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Search History",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = glass.textMuted
+                            )
+                            Text(
+                                text = "Clear all",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = glass.accentPrimary,
+                                modifier = Modifier
+                                    .clickable { onClearSearchHistory() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("clear_search_history_button")
+                            )
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(uiState.searchHistory.take(6)) { query ->
-                                LiquidGlassChip(
-                                    label = query,
-                                    selected = false,
-                                    leadingIcon = Icons.Outlined.History,
-                                    onClick = { onSearchHistoryClick(query) }
-                                )
+                            items(uiState.searchHistory.take(10), key = { it }) { query ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    LiquidGlassChip(
+                                        label = query,
+                                        selected = false,
+                                        leadingIcon = Icons.Outlined.History,
+                                        onClick = { onSearchHistoryClick(query) }
+                                    )
+                                    Text(
+                                        text = "×",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = glass.textMuted,
+                                        modifier = Modifier
+                                            .clickable { onRemoveSearchHistory(query) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Personalized "For You" banner driven by search & watch history
+        if (uiState.searchQuery.isBlank() && uiState.selectedCategory == "All" && !uiState.personalizedTopic.isNullOrBlank()) {
+            item(key = "for_you_banner") {
+                LiquidGlassSurface(shape = RoundedCornerShape(18.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "For you • Based on \"${uiState.personalizedTopic}\"",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Refresh",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.accentSecondary,
+                            modifier = Modifier
+                                .clickable { onRefreshFeed() }
+                                .padding(start = 10.dp)
+                        )
                     }
                 }
             }
@@ -328,7 +398,7 @@ fun HomeScreen(
             }
         }
 
-        // Empty Search State
+        // Loading / Error / Empty Search States (no hardcoded fallback videos)
         if (filteredVideos.isEmpty()) {
             item(key = "empty_search") {
                 LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
@@ -339,22 +409,65 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SearchOff,
-                            contentDescription = "No results",
-                            tint = glass.textMuted,
-                            modifier = Modifier.size(42.dp)
-                        )
-                        Text(
-                            text = "No videos match \"${uiState.searchQuery}\"",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = glass.textPrimary
-                        )
-                        Text(
-                            text = "Try searching another keyword or switching categories.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = glass.textMuted
-                        )
+                        when {
+                            uiState.isLoadingFeed -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(30.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = glass.accentSecondary
+                                )
+                                Text(
+                                    text = "Fetching live YouTube videos...",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = glass.textPrimary
+                                )
+                            }
+                            uiState.feedError != null -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Retry loading videos",
+                                    tint = glass.accentPrimary,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Text(
+                                    text = "Couldn't load live YouTube feed",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = uiState.feedError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textMuted
+                                )
+                                LiquidGlassButton(
+                                    onClick = onRefreshFeed,
+                                    accentTint = glass.accentPrimary,
+                                    strong = true,
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                    testTag = "home_retry_feed_button"
+                                ) {
+                                    Text("Retry", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                }
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.SearchOff,
+                                    contentDescription = "No results",
+                                    tint = glass.textMuted,
+                                    modifier = Modifier.size(42.dp)
+                                )
+                                Text(
+                                    text = if (uiState.searchQuery.isNotBlank()) "No videos match \"${uiState.searchQuery}\"" else "Pull down to refresh YouTube feed",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = "Try searching another keyword or switching categories.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textMuted
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -425,5 +538,6 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }

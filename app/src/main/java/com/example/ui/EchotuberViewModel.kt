@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -51,11 +52,14 @@ data class EchotuberUiState(
     val dislikedVideoIds: Set<String> = emptySet(),
     val watchLaterVideoIds: Set<String> = emptySet(),
     val watchHistoryIds: List<String> = emptyList(),
+    val watchInterestTopics: List<String> = emptyList(),
+    val personalizedTopic: String? = null,
+    val relatedVideos: List<VideoItem> = emptyList(),
     val resumePositionsMs: Map<String, Long> = emptyMap(),
     val activeVideo: VideoItem? = null,
     val playerExpanded: Boolean = false,
     val downloads: Map<String, DownloadRecord> = emptyMap(),
-    val comments: List<VideoComment> = VideoCatalog.initialComments,
+    val comments: List<VideoComment> = emptyList(),
     val statusBanner: String? = null,
     val showSettingsScreen: Boolean = false,
     val showDownloadsSheet: Boolean = false,
@@ -65,8 +69,9 @@ data class EchotuberUiState(
     val authError: String? = null,
     val storageUsedBytes: Long = 0L,
     val storageAvailableBytes: Long = 0L,
-    val feedVideos: List<VideoItem> = VideoCatalog.videos,
-    val shortsFeed: List<VideoItem> = VideoCatalog.shorts,
+    val feedVideos: List<VideoItem> = emptyList(),
+    val shortsFeed: List<VideoItem> = emptyList(),
+    val feedError: String? = null,
     val youtubeApiConfigured: Boolean = false,
     val isLoadingFeed: Boolean = false,
     val hasMoreVideos: Boolean = false,
@@ -112,6 +117,7 @@ class EchotuberViewModel @JvmOverloads constructor(
     private var feedNextPageToken: String? = null
     private var feedQueryMode: String? = null // null = trending, non-null = search query
     private var shortsNextPageToken: String? = null
+    private var shortsQueryMode: String = "#shorts"
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
@@ -146,37 +152,89 @@ class EchotuberViewModel @JvmOverloads constructor(
 
         auth?.currentUser?.let { startCloudSync(it) }
 
-        if (youTubeApi.isConfigured) {
-            refreshFromYouTubeApi()
+        viewModelScope.launch {
+            val savedSearch = prefsStore.searchHistory.first()
+            val savedWatchIds = prefsStore.watchHistoryIds.first()
+            val savedTopics = prefsStore.watchInterestTopics.first()
+            _uiState.update { state ->
+                state.copy(
+                    searchHistory = if (savedSearch.isNotEmpty()) savedSearch else state.searchHistory,
+                    watchHistoryIds = if (savedWatchIds.isNotEmpty()) savedWatchIds else state.watchHistoryIds,
+                    watchInterestTopics = if (savedTopics.isNotEmpty()) savedTopics else state.watchInterestTopics
+                )
+            }
+            if (youTubeApi.isConfigured) {
+                refreshFromYouTubeApi()
+            }
         }
     }
 
-    fun refreshFromYouTubeApi() {
-        if (!youTubeApi.isConfigured) return
+    private fun personalizedSeedQuery(): String? {
+        val state = _uiState.value
+        val fromSearch = state.searchHistory.firstOrNull()?.takeIf { it.length >= 2 }
+        val fromWatch = state.watchInterestTopics.firstOrNull()?.takeIf { it.length >= 2 }
+        return fromSearch ?: fromWatch
+    }
+
+    private fun extractTopicKeyword(video: VideoItem): String {
+        val stopWords = setOf(
+            "the", "and", "for", "with", "official", "video", "full", "new", "live",
+            "part", "episode", "short", "shorts", "hd", "4k", "how", "why", "what",
+            "this", "that", "from", "your", "you", "are", "was", "have", "feat"
+        )
+        val cleaned = video.title
+            .replace(Regex("[^A-Za-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 && !stopWords.contains(it.lowercase()) }
+            .take(3)
+            .joinToString(" ")
+        return cleaned.ifBlank { video.channelName }.take(40)
+    }
+
+    fun refreshFromYouTubeApi(forceTrending: Boolean = false) {
+        if (!youTubeApi.isConfigured) {
+            _uiState.update {
+                it.copy(
+                    isLoadingFeed = false,
+                    feedError = "YOUTUBE_API_KEY is not configured."
+                )
+            }
+            return
+        }
         searchDebounceJob?.cancel()
+        val seed = if (forceTrending) null else personalizedSeedQuery()
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingFeed = true) }
-            val trending = youTubeApi.fetchTrendingPage(pageToken = null)
-            val shorts = youTubeApi.fetchShortsPage(pageToken = null)
-            val trendingPage = trending.getOrNull()
+            _uiState.update { it.copy(isLoadingFeed = true, feedError = null) }
+            val homeRes = if (!seed.isNullOrBlank()) {
+                youTubeApi.searchVideosPage(query = seed, pageToken = null)
+            } else {
+                youTubeApi.fetchTrendingPage(pageToken = null)
+            }
+            val shortsQuery = if (!seed.isNullOrBlank()) "$seed #shorts" else "#shorts"
+            shortsQueryMode = shortsQuery
+            val shorts = youTubeApi.searchVideosPage(query = shortsQuery, shortsOnly = true, pageToken = null)
+            val homePage = homeRes.getOrNull()
             val shortsPage = shorts.getOrNull()
-            if (trendingPage != null) {
-                feedQueryMode = null
-                feedNextPageToken = trendingPage.nextPageToken
+            if (homePage != null) {
+                feedQueryMode = seed
+                feedNextPageToken = homePage.nextPageToken
             }
             if (shortsPage != null) {
                 shortsNextPageToken = shortsPage.nextPageToken
             }
-            val errorMsg = trending.exceptionOrNull()?.message ?: shorts.exceptionOrNull()?.message
+            val errorMsg = homeRes.exceptionOrNull()?.message ?: shorts.exceptionOrNull()?.message
             _uiState.update { state ->
                 state.copy(
                     isLoadingFeed = false,
-                    feedVideos = trendingPage?.videos?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
-                    shortsFeed = shortsPage?.videos?.takeIf { it.isNotEmpty() } ?: state.shortsFeed,
-                    hasMoreVideos = if (trendingPage != null) !trendingPage.nextPageToken.isNullOrBlank() else state.hasMoreVideos,
+                    feedVideos = homePage?.videos ?: state.feedVideos,
+                    shortsFeed = shortsPage?.videos ?: state.shortsFeed,
+                    personalizedTopic = seed,
+                    feedError = if (homePage == null && state.feedVideos.isEmpty()) errorMsg else null,
+                    hasMoreVideos = if (homePage != null) !homePage.nextPageToken.isNullOrBlank() else state.hasMoreVideos,
                     hasMoreShorts = if (shortsPage != null) !shortsPage.nextPageToken.isNullOrBlank() else state.hasMoreShorts,
                     statusBanner = when {
-                        trendingPage != null && trendingPage.videos.isNotEmpty() -> "Live YouTube v3 feed updated"
+                        homePage != null && homePage.videos.isNotEmpty() && !seed.isNullOrBlank() -> "Recommended for you: $seed"
+                        homePage != null && homePage.videos.isNotEmpty() -> "Live YouTube feed updated"
                         errorMsg != null -> "YouTube API: ${errorMsg.take(64)}"
                         else -> state.statusBanner
                     }
@@ -223,7 +281,11 @@ class EchotuberViewModel @JvmOverloads constructor(
         if (!youTubeApi.isConfigured || token.isNullOrBlank() || state.isLoadingMoreShorts || state.isLoadingFeed) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMoreShorts = true) }
-            val res = youTubeApi.fetchShortsPage(pageToken = token)
+            val res = youTubeApi.searchVideosPage(
+                query = shortsQueryMode,
+                shortsOnly = true,
+                pageToken = token
+            )
             val page = res.getOrNull()
             if (page != null) {
                 shortsNextPageToken = page.nextPageToken
@@ -451,11 +513,25 @@ class EchotuberViewModel @JvmOverloads constructor(
     fun submitSearch(query: String) {
         searchDebounceJob?.cancel()
         val trimmed = query.trim()
+        var updatedHistory: List<String> = _uiState.value.searchHistory
+        var updatedTopics: List<String> = _uiState.value.watchInterestTopics
         _uiState.update { state ->
-            val updatedHistory = if (trimmed.isNotEmpty() && !state.settings.pauseSearchHistory) {
-                (listOf(trimmed) + state.searchHistory.filterNot { it.equals(trimmed, ignoreCase = true) }).take(10)
-            } else state.searchHistory
-            state.copy(searchQuery = trimmed, searchHistory = updatedHistory)
+            if (trimmed.isNotEmpty() && !state.settings.pauseSearchHistory) {
+                updatedHistory = (listOf(trimmed) + state.searchHistory.filterNot { it.equals(trimmed, ignoreCase = true) }).take(20)
+                updatedTopics = (listOf(trimmed) + state.watchInterestTopics.filterNot { it.equals(trimmed, ignoreCase = true) }).take(12)
+            }
+            state.copy(
+                searchQuery = trimmed,
+                searchHistory = updatedHistory,
+                watchInterestTopics = updatedTopics,
+                personalizedTopic = trimmed.ifEmpty { state.personalizedTopic }
+            )
+        }
+        if (trimmed.isNotEmpty() && !_uiState.value.settings.pauseSearchHistory) {
+            viewModelScope.launch {
+                prefsStore.saveSearchHistory(updatedHistory)
+                prefsStore.saveWatchInterestTopics(updatedTopics)
+            }
         }
         val user = auth?.currentUser
         if (user != null && trimmed.isNotEmpty() && !_uiState.value.settings.pauseSearchHistory) {
@@ -465,19 +541,27 @@ class EchotuberViewModel @JvmOverloads constructor(
         }
         if (youTubeApi.isConfigured && trimmed.isNotEmpty()) {
             searchDebounceJob = viewModelScope.launch {
-                _uiState.update { it.copy(isLoadingFeed = true) }
+                _uiState.update { it.copy(isLoadingFeed = true, feedError = null) }
                 val res = youTubeApi.searchVideosPage(trimmed, pageToken = null)
+                shortsQueryMode = "$trimmed #shorts"
+                val shortsRes = youTubeApi.searchVideosPage(shortsQueryMode, shortsOnly = true, pageToken = null)
                 val page = res.getOrNull()
+                val shortsPage = shortsRes.getOrNull()
                 if (page != null) {
                     feedQueryMode = trimmed
                     feedNextPageToken = page.nextPageToken
+                }
+                if (shortsPage != null) {
+                    shortsNextPageToken = shortsPage.nextPageToken
                 }
                 val err = res.exceptionOrNull()?.message
                 _uiState.update { state ->
                     state.copy(
                         isLoadingFeed = false,
                         feedVideos = page?.videos?.takeIf { it.isNotEmpty() } ?: state.feedVideos,
+                        shortsFeed = shortsPage?.videos?.takeIf { it.isNotEmpty() } ?: state.shortsFeed,
                         hasMoreVideos = if (page != null) !page.nextPageToken.isNullOrBlank() else state.hasMoreVideos,
+                        hasMoreShorts = if (shortsPage != null) !shortsPage.nextPageToken.isNullOrBlank() else state.hasMoreShorts,
                         statusBanner = if (err != null) "YouTube API: ${err.take(64)}" else state.statusBanner
                     )
                 }
@@ -487,34 +571,71 @@ class EchotuberViewModel @JvmOverloads constructor(
         }
     }
 
+    fun removeSearchHistoryItem(query: String) {
+        val updated = _uiState.value.searchHistory.filterNot { it.equals(query, ignoreCase = true) }
+        _uiState.update { it.copy(searchHistory = updated) }
+        viewModelScope.launch { prefsStore.saveSearchHistory(updated) }
+    }
+
     fun clearSearchHistory() {
-        _uiState.update { it.copy(searchHistory = emptyList(), statusBanner = "Search history cleared") }
+        _uiState.update { it.copy(searchHistory = emptyList(), personalizedTopic = it.watchInterestTopics.firstOrNull(), statusBanner = "Search history cleared") }
+        viewModelScope.launch { prefsStore.saveSearchHistory(emptyList()) }
         if (auth?.currentUser != null) {
             viewModelScope.launch { cloudRepo?.clearSearchHistory() }
         }
     }
 
     fun clearWatchHistory() {
-        _uiState.update { it.copy(watchHistoryIds = emptyList(), statusBanner = "Watch history cleared") }
+        _uiState.update { it.copy(watchHistoryIds = emptyList(), watchInterestTopics = emptyList(), personalizedTopic = it.searchHistory.firstOrNull(), statusBanner = "Watch history cleared") }
+        viewModelScope.launch {
+            prefsStore.saveWatchHistoryIds(emptyList())
+            prefsStore.saveWatchInterestTopics(emptyList())
+        }
     }
 
     fun openVideo(video: VideoItem) {
+        val topic = extractTopicKeyword(video)
+        var savedHistory: List<String> = _uiState.value.watchHistoryIds
+        var savedTopics: List<String> = _uiState.value.watchInterestTopics
         _uiState.update { state ->
-            val history = if (!state.settings.pauseWatchHistory) {
-                (listOf(video.id) + state.watchHistoryIds.filterNot { it == video.id }).take(25)
-            } else state.watchHistoryIds
+            if (!state.settings.pauseWatchHistory) {
+                savedHistory = (listOf(video.id) + state.watchHistoryIds.filterNot { it == video.id }).take(30)
+                savedTopics = (listOf(topic) + state.watchInterestTopics.filterNot { it.equals(topic, ignoreCase = true) }).take(12)
+            }
             state.copy(
                 activeVideo = video,
                 playerExpanded = true,
-                watchHistoryIds = history,
+                watchHistoryIds = savedHistory,
+                watchInterestTopics = savedTopics,
+                personalizedTopic = if (state.searchHistory.isEmpty() && !state.settings.pauseWatchHistory) topic else state.personalizedTopic,
+                relatedVideos = state.feedVideos.filterNot { it.id == video.id }.take(12),
                 showSettingsScreen = false,
                 showDownloadsSheet = false
             )
+        }
+        if (!_uiState.value.settings.pauseWatchHistory) {
+            viewModelScope.launch {
+                prefsStore.saveWatchHistoryIds(savedHistory)
+                prefsStore.saveWatchInterestTopics(savedTopics)
+            }
         }
         if (auth?.currentUser != null && !_uiState.value.settings.pauseWatchHistory) {
             syncLibraryForVideo(video.id)
         }
         loadCommentsForVideo(video)
+        if (youTubeApi.isConfigured && topic.isNotBlank()) {
+            viewModelScope.launch {
+                val related = youTubeApi.searchVideosPage(query = topic, pageToken = null, maxResults = 10)
+                    .getOrNull()?.videos
+                    ?.filterNot { it.id == video.id }
+                    .orEmpty()
+                if (related.isNotEmpty()) {
+                    _uiState.update { cur ->
+                        if (cur.activeVideo?.id == video.id) cur.copy(relatedVideos = related) else cur
+                    }
+                }
+            }
+        }
     }
 
     fun minimizePlayer() {
@@ -531,7 +652,8 @@ class EchotuberViewModel @JvmOverloads constructor(
 
     fun playNextVideo() {
         val current = _uiState.value.activeVideo ?: return
-        val list = _uiState.value.feedVideos.ifEmpty { VideoCatalog.videos }
+        val list = _uiState.value.feedVideos
+        if (list.isEmpty()) return
         val idx = list.indexOfFirst { it.id == current.id }
         val next = list[(idx + 1) % list.size]
         openVideo(next)

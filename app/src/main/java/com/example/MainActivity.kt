@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -235,8 +237,12 @@ fun EchotuberApp(
                             AnimatedContent(
                                 targetState = uiState.selectedTab,
                                 transitionSpec = {
-                                    fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                                        fadeOut(spring(stiffness = Spring.StiffnessMediumLow))
+                                    if (targetState == AppTab.SHORTS || initialState == AppTab.SHORTS) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
+                                            fadeOut(spring(stiffness = Spring.StiffnessMediumLow))
+                                    }
                                 },
                                 modifier = contentWidthMod,
                                 label = "tab_transition"
@@ -252,6 +258,8 @@ fun EchotuberApp(
                                         onRemoveDownload = { viewModel.removeDownload(it) },
                                         onWatchLaterClick = { viewModel.toggleWatchLater(it) },
                                         onSearchHistoryClick = { viewModel.submitSearch(it) },
+                                        onRemoveSearchHistory = { viewModel.removeSearchHistoryItem(it) },
+                                        onClearSearchHistory = { viewModel.clearSearchHistory() },
                                         onRefreshFeed = { viewModel.refreshFromYouTubeApi() },
                                         onLoadMore = { viewModel.loadMoreVideos() }
                                     )
@@ -264,6 +272,7 @@ fun EchotuberApp(
                                         onAddComment = { videoId, text -> viewModel.addComment(videoId, text) },
                                         onLoadMoreShorts = { viewModel.loadMoreShorts() },
                                         onOpenComments = { viewModel.loadCommentsForVideo(it) },
+                                        onRefreshShorts = { viewModel.refreshFromYouTubeApi() },
                                         localUriProvider = { viewModel.localVideoUriOrNull(it) }
                                     )
                                     AppTab.SUBSCRIPTIONS -> SubscriptionsScreen(
@@ -371,65 +380,59 @@ fun EchotuberApp(
                 )
             }
 
-            // Full-Screen Video Player Overlay (handles PiP cleanly!)
-            AnimatedVisibility(
-                visible = activeVideo != null && (uiState.playerExpanded || inPipMode),
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                if (activeVideo != null) {
-                    val channel = VideoCatalog.channelById(activeVideo.channelId)
-                    VideoPlayerScreen(
-                        video = activeVideo,
-                        player = activePlayer,
-                        playbackError = activePlayerError,
-                        onRetryPlayback = {
-                            activePlayerError = null
-                            activePlayer?.let { p ->
-                                p.prepare()
-                                p.playWhenReady = true
-                            }
-                        },
-                        inPipMode = inPipMode,
-                        settings = uiState.settings,
-                        isSubscribed = uiState.subscribedChannelIds.contains(activeVideo.channelId),
-                        isLiked = uiState.likedVideoIds.contains(activeVideo.id),
-                        isDisliked = uiState.dislikedVideoIds.contains(activeVideo.id),
-                        isWatchLater = uiState.watchLaterVideoIds.contains(activeVideo.id),
-                        downloadRecord = uiState.downloads[activeVideo.id],
-                        comments = uiState.comments,
-                        loadingComments = uiState.loadingCommentsVideoId == activeVideo.id,
-                        upNextVideos = uiState.feedVideos,
-                        onMinimize = { viewModel.minimizePlayer() },
-                        onEnterPip = {
-                            if (uiState.settings.pipEnabled && activeVideo.youtubeVideoId == null) {
-                                onRequestPip()
-                            } else if (!uiState.settings.pipEnabled) {
-                                viewModel.showStatus("Enable Picture-in-Picture in Settings")
-                            } else {
-                                viewModel.showStatus("PiP supports direct & offline videos")
-                            }
-                        },
-                        onToggleSubscribe = {
-                            if (channel != null) viewModel.toggleSubscription(channel)
-                            else viewModel.showStatus("Channel subscription updated")
-                        },
-                        onToggleLike = { viewModel.toggleLike(activeVideo.id) },
-                        onToggleDislike = { viewModel.toggleDislike(activeVideo.id) },
-                        onToggleWatchLater = { viewModel.toggleWatchLater(activeVideo.id) },
-                        onDownloadClick = {
-                            if (activeVideo.youtubeVideoId == null) {
-                                viewModel.downloadVideo(activeVideo)
-                            } else {
-                                viewModel.showStatus("Offline download is for direct streams")
-                            }
-                        },
-                        onRemoveDownload = { viewModel.removeDownload(activeVideo.id) },
-                        onAddComment = { viewModel.addComment(activeVideo.id, it) },
-                        onSelectVideo = { viewModel.openVideo(it) },
-                        onUpdateSettings = { viewModel.updateSettings(it) }
-                    )
-                }
+            // Full-Screen Video Player Overlay (rendered without alpha layer so WebView/TextureView frames never go black)
+            if (activeVideo != null && (uiState.playerExpanded || inPipMode)) {
+                val channel = VideoCatalog.channelById(activeVideo.channelId)
+                VideoPlayerScreen(
+                    video = activeVideo,
+                    player = activePlayer,
+                    playbackError = activePlayerError,
+                    onRetryPlayback = {
+                        activePlayerError = null
+                        activePlayer?.let { p ->
+                            p.prepare()
+                            p.playWhenReady = true
+                        }
+                    },
+                    inPipMode = inPipMode,
+                    settings = uiState.settings,
+                    isSubscribed = uiState.subscribedChannelIds.contains(activeVideo.channelId),
+                    isLiked = uiState.likedVideoIds.contains(activeVideo.id),
+                    isDisliked = uiState.dislikedVideoIds.contains(activeVideo.id),
+                    isWatchLater = uiState.watchLaterVideoIds.contains(activeVideo.id),
+                    downloadRecord = uiState.downloads[activeVideo.id],
+                    comments = uiState.comments,
+                    loadingComments = uiState.loadingCommentsVideoId == activeVideo.id,
+                    upNextVideos = uiState.relatedVideos.ifEmpty { uiState.feedVideos },
+                    onMinimize = { viewModel.minimizePlayer() },
+                    onEnterPip = {
+                        if (uiState.settings.pipEnabled && activeVideo.youtubeVideoId == null) {
+                            onRequestPip()
+                        } else if (!uiState.settings.pipEnabled) {
+                            viewModel.showStatus("Enable Picture-in-Picture in Settings")
+                        } else {
+                            viewModel.showStatus("PiP supports direct & offline videos")
+                        }
+                    },
+                    onToggleSubscribe = {
+                        if (channel != null) viewModel.toggleSubscription(channel)
+                        else viewModel.showStatus("Channel subscription updated")
+                    },
+                    onToggleLike = { viewModel.toggleLike(activeVideo.id) },
+                    onToggleDislike = { viewModel.toggleDislike(activeVideo.id) },
+                    onToggleWatchLater = { viewModel.toggleWatchLater(activeVideo.id) },
+                    onDownloadClick = {
+                        if (activeVideo.youtubeVideoId == null) {
+                            viewModel.downloadVideo(activeVideo)
+                        } else {
+                            viewModel.showStatus("Offline download is for direct streams")
+                        }
+                    },
+                    onRemoveDownload = { viewModel.removeDownload(activeVideo.id) },
+                    onAddComment = { viewModel.addComment(activeVideo.id, it) },
+                    onSelectVideo = { viewModel.openVideo(it) },
+                    onUpdateSettings = { viewModel.updateSettings(it) }
+                )
             }
 
             // Transient Frosted Status Toast Pill

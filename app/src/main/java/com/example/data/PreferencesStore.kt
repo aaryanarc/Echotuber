@@ -41,6 +41,45 @@ class PreferencesStore(private val context: Context) {
         val NOTIFY_SUBSCRIPTIONS = booleanPreferencesKey("notify_subscriptions")
         val NOTIFY_RECOMMENDED = booleanPreferencesKey("notify_recommended")
         val NOTIFY_COMMENTS = booleanPreferencesKey("notify_comments")
+        val SEARCH_HISTORY = stringPreferencesKey("search_history_list")
+        val WATCH_HISTORY_IDS = stringPreferencesKey("watch_history_ids_list")
+        val WATCH_INTEREST_TOPICS = stringPreferencesKey("watch_interest_topics_list")
+    }
+
+    private fun decodeList(raw: String?): List<String> =
+        raw.orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    private fun encodeList(items: List<String>, max: Int): String =
+        items.map { it.replace("\n", " ").trim() }.filter { it.isNotEmpty() }.distinct().take(max).joinToString("\n")
+
+    val searchHistory: Flow<List<String>> = context.echotuberPrefs.data.map { p ->
+        decodeList(p[Keys.SEARCH_HISTORY])
+    }
+
+    val watchHistoryIds: Flow<List<String>> = context.echotuberPrefs.data.map { p ->
+        decodeList(p[Keys.WATCH_HISTORY_IDS])
+    }
+
+    val watchInterestTopics: Flow<List<String>> = context.echotuberPrefs.data.map { p ->
+        decodeList(p[Keys.WATCH_INTEREST_TOPICS])
+    }
+
+    suspend fun saveSearchHistory(items: List<String>) {
+        context.echotuberPrefs.edit { p ->
+            p[Keys.SEARCH_HISTORY] = encodeList(items, max = 20)
+        }
+    }
+
+    suspend fun saveWatchHistoryIds(items: List<String>) {
+        context.echotuberPrefs.edit { p ->
+            p[Keys.WATCH_HISTORY_IDS] = encodeList(items, max = 30)
+        }
+    }
+
+    suspend fun saveWatchInterestTopics(items: List<String>) {
+        context.echotuberPrefs.edit { p ->
+            p[Keys.WATCH_INTEREST_TOPICS] = encodeList(items, max = 12)
+        }
     }
 
     val settings: Flow<AppSettings> = context.echotuberPrefs.data.map { p ->

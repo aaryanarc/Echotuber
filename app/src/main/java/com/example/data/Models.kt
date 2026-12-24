@@ -76,7 +76,8 @@ data class VideoItem(
     val isShort: Boolean = false,
     val sampleCaptions: List<String> = emptyList(),
     val thumbnailUrl: String? = null,
-    val youtubeVideoId: String? = null
+    val youtubeVideoId: String? = null,
+    val channelAvatarUrl: String? = null
 )
 
 data class VideoComment(
@@ -86,7 +87,8 @@ data class VideoComment(
     val handle: String,
     val text: String,
     val timeAgo: String,
-    val likes: Int
+    val likes: Int,
+    val authorAvatarUrl: String? = null
 )
 
 enum class DownloadStatus {
